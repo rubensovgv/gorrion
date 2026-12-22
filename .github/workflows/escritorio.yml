@@ -57,6 +57,8 @@ jobs:
           m=target/modelos/ggml-parakeet-tdt-0.6b-v3-q8_0.bin; mkdir -p target/modelos
           [[ -f $m ]] || curl -fsSL --retry 3 -o $m https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
           ls -l target/modelos
+          raiz="$PWD"; [[ "$RUNNER_OS" == Windows ]] && raiz="$(cygpath -m "$raiz")"
+          echo "GORRION_PRUEBA_MODELO=$raiz/$m" >> "$GITHUB_ENV"
       - name: Pruebas
         run: cargo test --workspace
       - name: Compilar

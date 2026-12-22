@@ -368,3 +368,31 @@ fn descarga_reanudada_y_comprobada() {
     let r = malo.instalar(EngineID::ParakeetV3, &Servidor(vec![2; 100_000], 100_000), &Corte::default(), &|_| {});
     assert!(r.is_err() && !malo.ruta(EngineID::ParakeetV3).exists());
 }
+
+#[test]
+fn parakeet_no_calla_con_cortes_a_media_palabra() {
+    let (Ok(modelo), Ok(raiz)) = (std::env::var("GORRION_PRUEBA_MODELO"), std::env::var("GORRION_MOTOR"))
+    else {
+        return eprintln!("sin GORRION_PRUEBA_MODELO: no se prueba");
+    };
+    let voz = audio::wav(&std::fs::read(Path::new(&raiz).join("voz.wav")).unwrap()).unwrap();
+    let local = gorrion_nucleo::local::Local::default();
+    for (desde, cola, hueco, fin, g) in [
+        (132_137, 12_451, 1_153, 52_023, 1.6),
+        (108_087, 10_301, 4_703, 92_073, 0.5),
+        (107_794, 11_862, 3_186, 64_126, 0.15),
+        (106_816, 15_168, 1_904, 56_064, 1.0),
+        (132_236, 13_828, 3_884, 56_244, 1.0),
+        (133_800, 7_400, 2_200, 40_200, 1.0),
+    ] {
+        let mut x = voz[desde..desde + cola].to_vec();
+        x.resize(cola + hueco, 0.0);
+        x.extend_from_slice(&voz[..fin]);
+        x.iter_mut().for_each(|v| *v = (*v * g).clamp(-1.0, 1.0));
+        let x = gorrion_nucleo::voz::analizar(&x, Some(EngineID::ParakeetV3)).muestras;
+        let texto = local
+            .transcribir(&x, EngineID::ParakeetV3, Path::new(&modelo), None, "", &Corte::default())
+            .unwrap();
+        assert!(texto.split_whitespace().count() > 2, "{desde} {fin}: {texto:?}");
+    }
+}
