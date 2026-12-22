@@ -109,7 +109,7 @@ En GNOME, para pegar hay que activar **Permitir la interacción remota** en el a
 
 Al desinstalar en Windows o Linux se va la app, pero no tus dictados, ajustes y modelos. Para borrarlos, elimina `%LOCALAPPDATA%\Gorrion` o `~/.local/share/gorrion`.
 
-La AppImage se añade sola al menú. Si la borras, borra también `~/.local/share/applications/app.gorrion.Gorrion.desktop`.
+La AppImage se añade sola al menú. Si la borras, borra también `~/.local/share/applications/app.gorrion.Gorrion.desktop` y los iconos `app.gorrion.Gorrion*` de `~/.local/share/icons`.
 
 Para compilarla en Windows o Linux, mira [docs/windows-linux.md](docs/windows-linux.md).
 
