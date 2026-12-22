@@ -87,6 +87,20 @@ struct Pipeline: Sendable {
     throw CancellationError()
   }
   static let scarceVoice = 0.35
+  static func endsQuiet(_ audio: [Float]) -> Bool {
+    audio.count > 8000 && audio.suffix(8000).allSatisfy { abs($0) < 0.002 }
+  }
+  static func hasTerm(_ text: String, _ terms: [DictionaryTerm]) -> Bool {
+    func words(_ s: String) -> String {
+      " " + s.split(whereSeparator: \.isWhitespace).map { Words.key(String($0)) }
+        .filter { !$0.isEmpty }.joined(separator: " ") + " "
+    }
+    let said = words(Words.correct(text, terms, fillers: false).0)
+    return terms.contains { t in
+      let term = words(t.term)
+      return term.contains(where: { $0 != " " }) && said.contains(term)
+    }
+  }
   // ARQUITECTURA: con un clic o un soplido, Whisper repite el diccionario que recibe como pista.
   // Si sin esa pista dice otra cosa, no había voz. El audio se queda en Historial.
   func echoes(
@@ -105,7 +119,7 @@ struct Pipeline: Sendable {
     func key(_ s: String) -> String {
       Words.key(Words.correct(s, terms, fillers: options.removeFillers).0)
     }
-    return key(Voice.clean(plain, trailingSilence: false)) != key(text)
+    return key(Voice.clean(plain, trailingSilence: Self.endsQuiet(audio))) != key(text)
   }
   func resolve(
     _ audio: [Float], voice: Double, id: EngineID, options: AppSettings, terms: [DictionaryTerm],
@@ -175,7 +189,7 @@ struct Pipeline: Sendable {
           }
           let text = Voice.clean(
             raw,
-            trailingSilence: audio.count > 8000 && audio.suffix(8000).allSatisfy { abs($0) < 0.002 }
+            trailingSilence: Self.endsQuiet(audio)
           )
           if !engine.isCloud && !text.isEmpty
             && ["es", "en", "pt", "fr", "de", "it"].contains(options.language ?? "")
@@ -191,7 +205,7 @@ struct Pipeline: Sendable {
             break
           }
           if attempt == 0, engine != .parakeetV3, voice > 0, voice < Self.scarceVoice,
-            !text.isEmpty, !terms.isEmpty,
+            Self.hasTerm(text, terms),
             try await echoes(audio, engine, options, terms, text, limits: limits)
           {
             return Part(text: "", id: id, review: false)

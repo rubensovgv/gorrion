@@ -54,15 +54,16 @@ import Testing
   var p = Pipeline(catalog: catalog, getKey: { _ in nil })
   let x = [Float](repeating: 0.1, count: 16000)
   let calls = Mutex(0)
-  for (voice, plain, expected, times) in [
-    (0.19, "Gracias.", "", 2), (0.19, "", "", 2), (0.19, "zorvex", "Zorvex.", 2),
-    (0.8, "Gracias.", "Zorvex.", 1),
+  for (voice, hinted, plain, expected, times) in [
+    (0.19, "Zorvex.", "Gracias.", "", 2), (0.19, "Zorvex, me gusta.", "", "", 2),
+    (0.19, "Zorvex.", "zorvex", "Zorvex.", 2), (0.19, "Sí.", "Sí, sí.", "Sí.", 1),
+    (0.8, "Zorvex.", "Gracias.", "Zorvex.", 1),
   ] {
     calls.withLock { $0 = 0 }
     p.override = { _, _ in
       calls.withLock {
         $0 += 1
-        return $0 == 1 ? "Zorvex." : plain
+        return $0 == 1 ? hinted : plain
       }
     }
     let part = try await p.resolve(
