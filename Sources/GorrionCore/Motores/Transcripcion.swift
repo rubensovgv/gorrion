@@ -86,6 +86,27 @@ struct Pipeline: Sendable {
     for try await value in stream { return value }
     throw CancellationError()
   }
+  static let scarceVoice = 0.35
+  // ARQUITECTURA: con un clic o un soplido, Whisper repite el diccionario que recibe como pista.
+  // Si sin esa pista dice otra cosa, no había voz. El audio se queda en Historial.
+  func echoes(
+    _ audio: [Float], _ engine: EngineID, _ options: AppSettings, _ terms: [DictionaryTerm],
+    _ text: String, limits: DictationLimit
+  ) async throws -> Bool {
+    let plain: String
+    do {
+      plain = try await request(audio, engine, options, [], limits: limits)
+    } catch let issue as UncertainSpeech {
+      plain = issue.text
+    } catch {
+      try Task.checkCancellation()
+      return false
+    }
+    func key(_ s: String) -> String {
+      Words.key(Words.correct(s, terms, fillers: options.removeFillers).0)
+    }
+    return key(Voice.clean(plain, trailingSilence: false)) != key(text)
+  }
   func resolve(
     _ audio: [Float], voice: Double, id: EngineID, options: AppSettings, terms: [DictionaryTerm],
     split: Bool = true, limits: DictationLimit = DictationLimit()
@@ -168,6 +189,12 @@ struct Pipeline: Sendable {
           {
             onlyFillers = true
             break
+          }
+          if attempt == 0, engine != .parakeetV3, voice > 0, voice < Self.scarceVoice,
+            !text.isEmpty, !terms.isEmpty,
+            try await echoes(audio, engine, options, terms, text, limits: limits)
+          {
+            return Part(text: "", id: id, review: false)
           }
           let loops = Voice.looping(text, seconds: seconds)
           if !uncertain, !Voice.doubtful(text, voice: voice), !loops {
