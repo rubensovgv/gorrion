@@ -296,7 +296,13 @@ fn grabar(
     terminar_fondo();
     drop(toma);
     if let Some(mut c) = cinta.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        c.anadir(&[]).and_then(|()| c.destino.sync_all())?;
+        let fin = ahora() + 2.0;
+        while let Err(e) = c.anadir(&[]).and_then(|()| c.destino.sync_all()) {
+            if ahora() > fin {
+                return Err(e.into());
+            }
+            thread::sleep(Duration::from_millis(100));
+        }
     }
     Ok(())
 }

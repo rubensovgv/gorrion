@@ -125,6 +125,7 @@ pub struct Modelo {
     pulsado_empezo: bool,
     terminar_al_empezar: bool,
     vigila: Vigila,
+    tardias: Vec<HistoryEntry>,
     cola: VecDeque<Encargo>,
     actual: Option<(Encargo, Corte)>,
     entregas: VecDeque<Pendiente>,
@@ -228,6 +229,7 @@ impl Gorrion {
             pulsado_empezo: false,
             terminar_al_empezar: false,
             vigila: Vigila::default(),
+            tardias: Vec::new(),
             cola: VecDeque::new(),
             actual: None,
             entregas: VecDeque::new(),
@@ -585,7 +587,10 @@ impl Modelo {
             self.precargar();
         }
         self.recuperar();
+        let buzon = self.buzon.clone();
+        self.p.teclado.al_rotular(Arc::new(move || buzon.ya(Modelo::rotular)));
         self.registrar();
+        self.ver_claves();
         self.latir_dia();
     }
 
@@ -637,7 +642,32 @@ impl Modelo {
         self.e.paste_permission = self.p.entrega.permiso();
         self.e.microphones = self.p.microfonos.lista();
         self.e.capabilities = self.p.sesion.capacidades();
-        self.e.shortcut_labels = self.p.teclado.rotulos();
+        self.rotular();
+    }
+
+    fn rotular(&mut self) {
+        let mut r = self.p.teclado.rotulos();
+        let de = |a| self.e.shortcuts.get(&a);
+        if de(ShortcutAction::Hold).is_some() && de(ShortcutAction::Hold) == de(ShortcutAction::Toggle) {
+            if let Some(x) = r.get(&ShortcutAction::Toggle).cloned() {
+                r.insert(ShortcutAction::Hold, x);
+            }
+        }
+        self.e.shortcut_labels = r;
+    }
+
+    /// SEGURIDAD: al arrancar solo se mira si hay clave. No se lee, no se comprueba y no sale nada del equipo.
+    fn ver_claves(&self) {
+        let (llavero, buzon) = (self.p.llavero.clone(), self.buzon.clone());
+        thread::spawn(move || {
+            for p in APIProvider::ALL.into_iter().filter(|p| llavero.hay(*p)) {
+                buzon.ya(move |m| {
+                    if m.e.api_keys.get(&p) == Some(&APIKeyState::Missing) {
+                        m.e.api_keys.insert(p, APIKeyState::Unverified);
+                    }
+                });
+            }
+        });
     }
 
     fn precargar(&mut self) {
@@ -918,6 +948,8 @@ impl Modelo {
                 buzon.ya(move |m| {
                     if m.activa.as_ref().is_some_and(|a| a.id == id) {
                         m.fallo_grabando(e);
+                    } else {
+                        m.fallo_al_cerrar(id, &e);
                     }
                 })
             }),
@@ -935,6 +967,12 @@ impl Modelo {
             thread::spawn(move || anticipo.seguir(&archivo, &motor, &s, &terms, &corte));
         }
         self.vigila = Vigila { inicio: ahora(), disco: ahora(), ..Vigila::default() };
+        let token = self.generacion;
+        self.buzon.en(12.0, move |m| {
+            if m.generacion == token && m.e.phase == DictationPhase::Starting {
+                m.fallo_grabando(Fallo::di(t("No se pudo iniciar la grabación", "Recording could not start")));
+            }
+        });
         self.vigilar(id, modo);
     }
 
@@ -1102,28 +1140,17 @@ impl Modelo {
         }
         e.has_audio = archivo.exists();
         e.duration = audio::duracion(&archivo);
+        e.status = estado;
+        e.error = error;
         if e.duration == 0.0 {
+            self.tardias.push(e);
             self.revisar_cancelar();
             self.reponer_fase();
             return self.siguiente();
         }
-        e.status = estado;
-        e.error = error;
         self.e.history.insert(0, e);
         if estado == EntryStatus::Pending {
-            let i = self.cola.iter().position(|j| !j.entregar).unwrap_or(self.cola.len());
-            self.cola.insert(
-                i,
-                Encargo {
-                    token: Uuid::new_v4(),
-                    id,
-                    settings: self.e.settings.clone(),
-                    entregar: true,
-                    anticipo,
-                    cierre: Some(cierre),
-                    rescate: None,
-                },
-            );
+            self.encargar(id, anticipo, Some(cierre));
         }
         self.revisar_cancelar();
         if estado == EntryStatus::Cancelled {
@@ -1134,9 +1161,53 @@ impl Modelo {
         self.siguiente();
     }
 
+    fn encargar(
+        &mut self, id: Uuid, anticipo: Option<Arc<Anticipo>>, cierre: Option<Arc<Mutex<Option<Receiver<()>>>>>,
+    ) {
+        let i = self.cola.iter().position(|j| !j.entregar).unwrap_or(self.cola.len());
+        self.cola.insert(
+            i,
+            Encargo {
+                token: Uuid::new_v4(),
+                id,
+                settings: self.e.settings.clone(),
+                entregar: true,
+                anticipo,
+                cierre,
+                rescate: None,
+            },
+        );
+    }
+
+    /// CRÍTICO: el último trozo se escribe con la grabación ya parada. Si no cabe, hay que decirlo igual.
+    fn fallo_al_cerrar(&mut self, id: Uuid, e: &Fallo) {
+        informe("captura", &e.mensaje());
+        let entrada = self.e.history.iter_mut().find(|h| h.id == id);
+        if let Some(h) = entrada {
+            h.error = Some(e.mensaje());
+            self.guardar_historial(None);
+            self.avisa_fallo(Some(id), e);
+        } else {
+            self.avisa_fallo(None, e);
+        }
+    }
+
+    /// CRÍTICO: el audio puede llegar al disco al cerrar, cuando al parar aún no había nada.
     fn cerrado(&mut self, id: Uuid) {
         let archivo = self.almacen.audio(id);
         let duracion = audio::duracion(&archivo);
+        if let Some(i) = self.tardias.iter().position(|e| e.id == id) {
+            let e = self.tardias.swap_remove(i);
+            if duracion > 0.0 {
+                let estado = e.status;
+                self.e.history.insert(0, HistoryEntry { has_audio: true, ..e });
+                if estado == EntryStatus::Pending {
+                    self.encargar(id, None, None);
+                }
+                self.reponer_fase();
+                self.siguiente();
+            }
+        }
         if let Some(e) = self.e.history.iter_mut().find(|e| e.id == id) {
             e.duration = duracion;
             self.guardar_historial(None);
@@ -1558,14 +1629,15 @@ impl Modelo {
 
     fn cargar_claves(&mut self) {
         for p in APIProvider::ALL {
-            if self.e.api_keys.get(&p) != Some(&APIKeyState::Missing) {
+            let pendiente = |e: Option<&APIKeyState>| matches!(e, Some(APIKeyState::Missing | APIKeyState::Unverified));
+            if !pendiente(self.e.api_keys.get(&p)) {
                 continue;
             }
             let (llavero, red, buzon) = (self.p.llavero.clone(), self.motor.red.clone(), self.buzon.clone());
             thread::spawn(move || {
                 let Some(k) = llavero.leer(p) else { return };
                 buzon.ya(move |m| {
-                    if m.e.api_keys.get(&p) == Some(&APIKeyState::Missing) {
+                    if pendiente(m.e.api_keys.get(&p)) {
                         m.e.api_keys.insert(p, APIKeyState::Checking);
                     }
                 });

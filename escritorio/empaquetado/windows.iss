@@ -1,4 +1,6 @@
-#define Version "1.0.0"
+#ifndef Version
+  #error Falta Version
+#endif
 #ifndef Origen
   #define Origen "..\target\paquete"
 #endif
@@ -16,7 +18,7 @@ DisableReadyPage=yes
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
-MinVersion=10.0.17763
+MinVersion=10.0.18362
 OutputDir=..\target\instaladores
 OutputBaseFilename=Gorrion-{#Version}-x64
 SetupIconFile=gorrion.ico

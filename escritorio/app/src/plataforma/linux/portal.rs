@@ -3,7 +3,7 @@ use gorrion_nucleo::{
     contrato::{Modifiers, PermissionState, Shortcut, ShortcutAction, Shortcuts, Unpasted},
     fallo::informe,
     idioma::t,
-    plataforma::Pulsar,
+    plataforma::{Avisar, Pulsar},
 };
 use std::{
     collections::{BTreeMap, HashMap},
@@ -25,6 +25,8 @@ const NOMBRE: &str = "org.freedesktop.portal.Desktop";
 const RUTA: &str = "/org/freedesktop/portal/desktop";
 const ATAJOS: &str = "org.freedesktop.portal.GlobalShortcuts";
 const REMOTO: &str = "org.freedesktop.portal.RemoteDesktop";
+const MAYUS: i32 = 42;
+const INSERTAR: i32 = 110;
 pub const APP: &str = "app.gorrion.Gorrion";
 
 type Opciones<'a> = HashMap<&'a str, Value<'a>>;
@@ -46,6 +48,7 @@ struct Atajos {
     pulsar: Option<Pulsar>,
     rotulos: BTreeMap<ShortcutAction, String>,
     pedidos: Option<Shortcuts>,
+    avisar: Option<Avisar>,
 }
 
 fn id(a: ShortcutAction) -> &'static str {
@@ -109,28 +112,35 @@ impl Portal {
     fn esperar(
         &self, plazo: Duration, llamar: impl FnOnce(String) -> zbus::Result<OwnedObjectPath>,
     ) -> Option<Hojas> {
+        self.responder(plazo, llamar).ok()
+    }
+
+    /// ARQUITECTURA: el error dice si alguien contestó que no. Un portal lento no es un no.
+    fn responder(
+        &self, plazo: Duration, llamar: impl FnOnce(String) -> zbus::Result<OwnedObjectPath>,
+    ) -> Result<Hojas, bool> {
         let nombre = self.nombre();
-        let yo = self.con.unique_name()?.trim_start_matches(':').replace('.', "_");
+        let yo = self.con.unique_name().ok_or(false)?.trim_start_matches(':').replace('.', "_");
         let ruta = format!("{RUTA}/request/{yo}/{nombre}");
-        let p = Proxy::new(&self.con, NOMBRE, ruta, "org.freedesktop.portal.Request").ok()?;
-        let mut respuestas = p.receive_signal("Response").ok()?;
+        let p = Proxy::new(&self.con, NOMBRE, ruta, "org.freedesktop.portal.Request").map_err(|_| false)?;
+        let mut respuestas = p.receive_signal("Response").map_err(|_| false)?;
         if let Err(e) = llamar(nombre) {
             informe("portal", &e);
-            return None;
+            return Err(false);
         }
         let (tx, rx) = channel();
         thread::spawn(move || {
             let _ = tx.send(respuestas.next().and_then(|m| m.body().deserialize::<(u32, Hojas)>().ok()));
         });
         match rx.recv_timeout(plazo) {
-            Ok(Some((0, h))) => Some(h),
+            Ok(Some((0, h))) => Ok(h),
             Ok(Some((n, _))) => {
                 informe("portal", &format!("respuesta {n}"));
-                None
+                Err(true)
             }
             _ => {
                 let _: zbus::Result<()> = p.call("Close", &());
-                None
+                Err(false)
             }
         }
     }
@@ -198,6 +208,15 @@ impl Portal {
             let texto = datos.get("trigger_description").and_then(|v| v.downcast_ref::<String>().ok());
             e.rotulos.insert(a, texto.unwrap_or_default());
         }
+        let avisar = e.avisar.clone();
+        drop(e);
+        if let Some(f) = avisar {
+            f();
+        }
+    }
+
+    pub fn al_rotular(&self, f: Avisar) {
+        self.estado.lock().unwrap_or_else(|e| e.into_inner()).avisar = Some(f);
     }
 
     pub fn rotulos(&self) -> BTreeMap<ShortcutAction, String> {
@@ -284,7 +303,7 @@ impl Portal {
         if self.testigo.exists() { PermissionState::Granted } else { PermissionState::NotDetermined }
     }
 
-    fn teclear(&self, primera: bool, teclas: &[(i32, u32)]) -> Option<()> {
+    fn teclear(&self, primera: bool) -> Option<()> {
         let testigo = std::fs::read_to_string(&self.testigo).ok().filter(|t| !t.is_empty());
         if testigo.is_none() && !primera {
             return None;
@@ -304,22 +323,44 @@ impl Portal {
                 p.call("SelectDevices", &(&sesion, o))
             })?;
             let plazo = if primera { 300 } else { 3 };
-            let r = self.esperar(Duration::from_secs(plazo), |n| {
+            let r = self.responder(Duration::from_secs(plazo), |n| {
                 p.call("Start", &(&sesion, "", Opciones::from([("handle_token", n.into())])))
             });
-            let Some(h) = r else {
-                let _ = std::fs::remove_file(&self.testigo);
-                return None;
+            let h = match r {
+                Ok(h) => h,
+                Err(negado) => {
+                    if negado {
+                        let _ = std::fs::remove_file(&self.testigo);
+                    }
+                    return None;
+                }
             };
             if let Some(nuevo) = h.get("restore_token").and_then(|v| v.downcast_ref::<String>().ok()) {
                 let _ = std::fs::write(&self.testigo, nuevo);
             }
-            for (tecla, estado) in teclas {
-                p.call::<_, _, ()>("NotifyKeyboardKeycode", &(&sesion, Opciones::new(), tecla, estado)).ok()?;
+            if primera {
+                return Some(());
             }
-            if !teclas.is_empty() {
-                thread::sleep(Duration::from_millis(40));
+            let toca = |tecla: i32, estado: u32| {
+                p.call::<_, _, ()>("NotifyKeyboardKeycode", &(&sesion, Opciones::new(), tecla, estado)).ok()
+            };
+            // CRÍTICO: el portal atiende cada llamada en un hilo, así que hay que esperar a cada una para que no
+            // se desordenen. Si va lento, una tecla mantenida se repite y pega varias veces: Insertar solo se
+            // pulsa cuando acaba de contestar rápido, y se suelta aunque algo falle.
+            for i in 0..12 {
+                let antes = Instant::now();
+                toca(MAYUS, 1)?;
+                if antes.elapsed() < Duration::from_millis(80) || i == 11 {
+                    break;
+                }
+                toca(MAYUS, 0)?;
+                thread::sleep(Duration::from_millis(120));
             }
+            let pulsada = toca(INSERTAR, 1);
+            let suelta = toca(INSERTAR, 0).or_else(|| toca(INSERTAR, 0));
+            toca(MAYUS, 0).or_else(|| toca(MAYUS, 0));
+            pulsada.and(suelta)?;
+            thread::sleep(Duration::from_millis(40));
             Some(())
         })();
         self.cerrar(&sesion);
@@ -327,10 +368,10 @@ impl Portal {
     }
 
     pub fn pedir_permiso(&self) {
-        let _ = self.teclear(true, &[]);
+        let _ = self.teclear(true);
     }
 
     pub fn pegar(&self) -> Result<(), Unpasted> {
-        self.teclear(false, &[(42, 1), (110, 1), (110, 0), (42, 0)]).ok_or(Unpasted::Permission)
+        self.teclear(false).ok_or(Unpasted::Permission)
     }
 }

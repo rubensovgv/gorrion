@@ -95,7 +95,7 @@ impl Whisper {
             gorrion_whisper(
                 self.0,
                 x.as_ptr(),
-                x.len() as c_int,
+                x.len().try_into().ok()?,
                 idioma.as_ptr(),
                 if pista.is_empty() { std::ptr::null() } else { guia.as_ptr() },
                 temperatura,
@@ -137,7 +137,7 @@ impl Parakeet {
         let aviso = Aviso(corte);
         let datos = &aviso as *const Aviso as *mut c_void;
         let estado =
-            unsafe { gorrion_parakeet(self.0, x.as_ptr(), x.len() as c_int, hilos as c_int, cortar, datos) };
+            unsafe { gorrion_parakeet(self.0, x.as_ptr(), x.len().try_into().ok()?, hilos as c_int, cortar, datos) };
         if estado != 0 {
             return None;
         }
@@ -162,10 +162,8 @@ impl Voz {
     }
 
     pub fn probabilidades(&mut self, x: &[f32]) -> Vec<f32> {
-        if x.is_empty() {
-            return Vec::new();
-        }
-        let n = unsafe { gorrion_voz(self.0, x.as_ptr(), x.len() as c_int) };
+        let Some(largo) = c_int::try_from(x.len()).ok().filter(|n| *n > 0) else { return Vec::new() };
+        let n = unsafe { gorrion_voz(self.0, x.as_ptr(), largo) };
         let p = unsafe { gorrion_voz_valores(self.0) };
         if n <= 0 || p.is_null() {
             return Vec::new();

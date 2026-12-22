@@ -131,6 +131,10 @@ fn correr(p: &Pedido, accion: &str, llavero: Arc<dyn Llavero>) -> Res<()> {
             catalogo.instalar(id, &*red, &Corte::default(), &|_| {})?;
         }
         "--import-handy" => {
+            let Some(_solo) = crate::unica::conseguir(&raiz)? else {
+                return Err(Fallo::di(t("Cierra Gorrión y vuelve a intentarlo", "Quit Gorrión and try again")));
+            };
+            terms = almacen.leer("terms", Vec::new())?;
             let antes = terms.len();
             for palabra in palabras::handy() {
                 if !terms.iter().any(|x| palabras::clave(&x.term) == palabras::clave(&palabra)) {

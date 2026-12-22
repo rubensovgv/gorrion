@@ -17,6 +17,7 @@ if (-not $iscc) {
   choco install innosetup --version 6.4.3 -y --no-progress | Out-Null
   $iscc = "${env:ProgramFiles(x86)}/Inno Setup 6/ISCC.exe"
 }
-& $iscc /Qp empaquetado/windows.iss
+$version = (Select-String -Path Cargo.toml, app/Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+& $iscc /Qp "/DVersion=$version" empaquetado/windows.iss
 if ($LASTEXITCODE) { throw 'instalador' }
 Get-ChildItem $p, target/instaladores | Format-Table Name, Length

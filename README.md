@@ -78,7 +78,7 @@ The app is signed on your own Mac, with a certificate that never leaves it.
 
 ### Windows
 
-64-bit Windows 10 or 11. Install it with `Gorrion-1.0.0-x64.exe`. No administrator rights needed.
+64-bit Windows 10 (1903 or later) or 11. Install it with `Gorrion-1.0.0-x64.exe`. No administrator rights needed.
 
 The installer is not signed, so Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**. Only download it from this repository.
 
@@ -108,6 +108,8 @@ On GNOME, pasting needs **Allow Remote Interaction** turned on in the system pro
 ### Uninstall
 
 Uninstalling on Windows or Linux removes the app but keeps your dictations, settings and models. To erase them, delete `%LOCALAPPDATA%\Gorrion` or `~/.local/share/gorrion`.
+
+The AppImage adds itself to your menu. If you delete it, also delete `~/.local/share/applications/app.gorrion.Gorrion.desktop`.
 
 To build it on Windows or Linux, see [docs/windows-linux.md](docs/windows-linux.md) (Spanish).
 

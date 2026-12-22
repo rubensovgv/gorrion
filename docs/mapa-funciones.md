@@ -31,7 +31,7 @@ Capturas de todas las pantallas con datos de muestra: `Gorrion --capturas <carpe
 
 ## Windows y Linux
 
-`E` = `escritorio`. `E/nucleo` es la mecánica, `E/app` la interfaz y `E/motor` el puente con whisper.cpp. Fuentes, gorriones y sonidos se leen de `Sources/Gorrion/Resources`. Las decisiones y lo que cambia en cada sistema, en [windows-linux.md](windows-linux.md).
+`E` = `escritorio`. `E/nucleo` es la mecánica, `E/app` la interfaz y `E/motor` el puente con whisper.cpp. Fuentes, gorriones y casi todos los sonidos se leen de `Sources/Gorrion/Resources`; los tres de la sintonía, de `E/app/sonidos`. Las decisiones y lo que cambia en cada sistema, en [windows-linux.md](windows-linux.md).
 
 | Función | Código | Cómo comprobarla |
 |---|---|---|

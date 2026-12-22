@@ -1,4 +1,4 @@
-import json, pathlib, re, subprocess, sys
+import json, os, pathlib, re, subprocess, sys
 
 raiz = pathlib.Path(__file__).resolve().parent.parent
 sistema = {"linux": "x86_64-unknown-linux-gnu", "windows": "x86_64-pc-windows-msvc"}
@@ -31,11 +31,11 @@ for s in sistema.values():
         suyos = [f for f in carpeta.iterdir() if f.is_file() and re.match(r"(?i)(licen[cs]e|copying|unlicense|notice)", f.name)]
         texto = "\n\n".join(f.read_text(encoding="utf-8", errors="replace").strip() for f in sorted(suyos))
         textos.setdefault(texto or f"{p['license']}\n{p['repository'] or ''}\n{', '.join(p['authors'])}", set()).add(f"{nombre} ({p['license']})")
-propios = [("whisper.cpp, ggml (MIT)", raiz / "target/motor-obra/whisper/LICENSE"), ("Geist (OFL-1.1)", raiz / "../Sources/Gorrion/Resources/Fonts/OFL-Geist.txt"),
+propios = [("whisper.cpp, ggml (MIT)", pathlib.Path(os.environ.get("GORRION_MOTOR") or raiz / "target/motor") / "LICENSE-whisper.txt"), ("Geist (OFL-1.1)", raiz / "../Sources/Gorrion/Resources/Fonts/OFL-Geist.txt"),
     ("es_ES (RLA-ES, MPL 1.1)", raiz / "nucleo/lexico/es_ES.LICENSE.md"), ("en_US (SCOWL)", raiz / "nucleo/lexico/en_US.LICENSE.txt")]
 if malas: sys.exit("Licencias por revisar:\n" + "\n".join(sorted(malas)))
 if destino:
-    partes = [f"{n}\n\n{f.read_text(encoding='utf-8').strip()}" for n, f in propios if f.exists()]
-    partes += ["\n".join(sorted(q)) + ("\nhttps://crates.io" if any("MPL" in x for x in q) else "") + "\n\n" + t for t, q in sorted(textos.items(), key=lambda x: min(x[1]))]
+    partes = [f"{n}\n\n{f.read_text(encoding='utf-8').strip()}" for n, f in propios]
+    partes += ["\n".join(sorted(q)) + "".join(f"\nhttps://crates.io/crates/{x.split()[0]}/{x.split()[1]}" for x in sorted(q) if "MPL" in x) + "\n\n" + t for t, q in sorted(textos.items(), key=lambda x: min(x[1]))]
     destino.write_text(("\n\n" + "-" * 80 + "\n\n").join(partes) + "\n", encoding="utf-8")
 print(f"{sum(len(q) for q in textos.values())} bibliotecas, todas compatibles")

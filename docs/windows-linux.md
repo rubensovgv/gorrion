@@ -43,6 +43,11 @@ En Linux se pega con Mayús+Insertar porque también funciona en las terminales.
 - **Wayland sin XWayland:** no se ve la isla. El dictado se guarda igual.
 - **Mayús+Esc en Wayland:** muchos escritorios no lo aceptan. Allí cancelar es Ctrl+Mayús+Retroceso.
 
+## Diferencias con Mac
+
+- **Probar el micrófono:** te oyes al parar, también con auriculares. En Mac, con auriculares, te oyes en directo.
+- **Mantener para hablar:** hace falta una combinación con una tecla. No vale un modificador solo.
+
 ## Qué se ha probado
 
 | | Cómo | Resultado |

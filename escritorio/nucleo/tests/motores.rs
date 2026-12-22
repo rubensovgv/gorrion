@@ -233,6 +233,31 @@ fn rescate_privado() {
 }
 
 #[test]
+fn el_diccionario_no_se_dicta_solo() {
+    let raiz = tempfile::tempdir().unwrap();
+    let mut m = motor(raiz.path(), None);
+    let s = ajustes(EngineID::WhisperTurbo);
+    let terms = [DictionaryTerm::new("Zorvex")];
+    let x = voz_de(1);
+    for (voz, sin_pista, sale, veces) in [
+        (0.19, "Gracias.", "", 2),
+        (0.19, "", "", 2),
+        (0.19, "zorvex", "Zorvex.", 2),
+        (0.80, "Gracias.", "Zorvex.", 1),
+    ] {
+        let llamadas = Arc::new(Mutex::new(0));
+        let n = llamadas.clone();
+        m.simulado = Some(Arc::new(move |_, _| {
+            let mut n = n.lock().unwrap();
+            *n += 1;
+            Some(Ok(if *n == 1 { "Zorvex." } else { sin_pista }.into()))
+        }));
+        let r = m.resolver(&x, voz, s.engine, &s, &terms, true, &Limites::default(), &Corte::default()).unwrap();
+        assert_eq!((r.text.as_str(), r.review, *llamadas.lock().unwrap()), (sale, false, veces), "{voz} {sin_pista}");
+    }
+}
+
+#[test]
 fn local_vacio_no_sale() {
     let raiz = tempfile::tempdir().unwrap();
     for voz in [0.064, 0.1, 0.3] {

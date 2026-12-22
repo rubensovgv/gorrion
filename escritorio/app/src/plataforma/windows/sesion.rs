@@ -58,13 +58,18 @@ fn cerrado(e: windows::core::Error) -> Fallo {
 }
 
 impl Llavero for Credenciales {
+    fn hay(&self, p: APIProvider) -> bool {
+        self.leer(p).is_some()
+    }
+
     fn leer(&self, p: APIProvider) -> Option<String> {
         unsafe {
             let mut c: *mut CREDENTIALW = std::ptr::null_mut();
             CredReadW(&destino(p), CRED_TYPE_GENERIC, None, &mut c).ok()?;
             let r = &*c;
-            let bytes = std::slice::from_raw_parts(r.CredentialBlob, r.CredentialBlobSize as usize);
-            let clave = String::from_utf8(bytes.to_vec()).ok();
+            let clave = (!r.CredentialBlob.is_null())
+                .then(|| std::slice::from_raw_parts(r.CredentialBlob, r.CredentialBlobSize as usize).to_vec())
+                .and_then(|b| String::from_utf8(b).ok());
             CredFree(c.cast());
             clave.filter(|s| !s.is_empty())
         }

@@ -77,6 +77,15 @@ cp "$obra"/rpm/RPMS/*/*.rpm "$salida/"
 for n in libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1 libX11-xcb.so.1 libXcursor.so.1 libXi.so.6 libXrender.so.1 libXfixes.so.3 libXext.so.6; do
   cp -L "$(ldconfig -p | awk -v n="$n" '$1 == n { print $NF; exit }')" "$lib/"
 done
+{
+  for n in "$lib"/lib{xkb,xcb,X}*.so.*; do
+    p="$(basename "$n")"; q="$(dpkg -S "*/$p" 2>/dev/null | head -1 | cut -d: -f1)"
+    [[ -f "/usr/share/doc/$q/copyright" ]] || { echo "Falta la licencia de $p" >&2; exit 1; }
+    printf '\n%80s\n\n%s\n\n' "" "$p" | tr ' ' -; cat "/usr/share/doc/$q/copyright"
+  done
+  printf '\n%80s\n\ntype2-runtime\nhttps://github.com/AppImage/type2-runtime\n\n' ""
+  curl -fsSL --retry 3 https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE
+} >> "$r/usr/share/doc/gorrion/licencias.txt"
 ln -s usr/bin/gorrion "$r/AppRun"
 ln -s usr/share/applications/app.gorrion.Gorrion.desktop "$r/"
 cp "$aqui/iconos/256.png" "$r/app.gorrion.Gorrion.png"; ln -s app.gorrion.Gorrion.png "$r/.DirIcon"

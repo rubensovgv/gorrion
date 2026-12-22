@@ -9,16 +9,16 @@ use std::{
 };
 use windows::{
     Win32::{
-        Foundation::{CloseHandle, HANDLE, HGLOBAL, HWND},
+        Foundation::{CloseHandle, GlobalFree, HANDLE, HGLOBAL, HWND},
         Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation},
         Storage::FileSystem::{GetFileVersionInfoSizeW, GetFileVersionInfoW, VerQueryValueW},
         System::{
             Com::{CLSCTX_ALL, CoCreateInstance},
             DataExchange::{
-                CloseClipboard, CountClipboardFormats, EmptyClipboard, GetClipboardData, GetClipboardSequenceNumber,
+                CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber,
                 IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
             },
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalUnlock},
+            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Threading::{
                 GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
                 PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -88,14 +88,66 @@ fn poner(duena: HWND, texto: &str) -> bool {
             let h = GlobalAlloc(GMEM_MOVEABLE, u.len() * 2)?;
             let p = GlobalLock(h) as *mut u16;
             if p.is_null() {
-                return Err(windows::core::Error::from_thread());
+                let e = windows::core::Error::from_thread();
+                let _ = GlobalFree(Some(h));
+                return Err(e);
             }
             p.copy_from_nonoverlapping(u.as_ptr(), u.len());
             let _ = GlobalUnlock(h);
-            SetClipboardData(TEXTO, Some(HANDLE(h.0)))?;
+            SetClipboardData(TEXTO, Some(HANDLE(h.0))).inspect_err(|_| drop(GlobalFree(Some(h))))?;
             Ok(())
         };
         hecho().is_ok()
+    }
+}
+
+const TOPE: usize = 64 << 20;
+
+/// CRÍTICO: todo lo que había en el portapapeles, con cada formato. Si algo no se puede guardar, no se toca.
+fn guardar(duena: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
+    let _a = Abierto::abrir(duena)?;
+    let (mut todo, mut total, mut formato) = (Vec::new(), 0, 0);
+    unsafe {
+        loop {
+            formato = EnumClipboardFormats(formato);
+            if formato == 0 {
+                return Some(todo);
+            }
+            match formato {
+                // Windows los rehace a partir del mapa de bits o del metarchivo que sí se guarda.
+                2 if [8, 17].into_iter().any(|f| IsClipboardFormatAvailable(f).is_ok()) => continue,
+                9 if IsClipboardFormatAvailable(8).is_ok() => continue,
+                2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF => return None,
+                _ => {}
+            }
+            let h = HGLOBAL(GetClipboardData(formato).ok()?.0);
+            let largo = GlobalSize(h);
+            total += largo;
+            let p = GlobalLock(h) as *const u8;
+            if p.is_null() || total > TOPE {
+                return None;
+            }
+            todo.push((formato, std::slice::from_raw_parts(p, largo).to_vec()));
+            let _ = GlobalUnlock(h);
+        }
+    }
+}
+
+fn reponer(duena: HWND, todo: &[(u32, Vec<u8>)]) {
+    let Some(_a) = Abierto::abrir(duena) else { return };
+    unsafe {
+        let _ = EmptyClipboard();
+        for (formato, datos) in todo {
+            let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, datos.len().max(1)) else { continue };
+            let p = GlobalLock(h) as *mut u8;
+            if !p.is_null() {
+                p.copy_from_nonoverlapping(datos.as_ptr(), datos.len());
+                let _ = GlobalUnlock(h);
+            }
+            if p.is_null() || SetClipboardData(*formato, Some(HANDLE(h.0))).is_err() {
+                let _ = GlobalFree(Some(h));
+            }
+        }
     }
 }
 
@@ -242,11 +294,6 @@ impl Papel {
         if ["ConsoleWindowClass", "CASCADIA_HOSTING_WINDOW_CLASS", "mintty"].contains(&clase.as_str()) {
             return None;
         }
-        let (vacio, hay_texto) =
-            unsafe { (CountClipboardFormats() == 0, IsClipboardFormatAvailable(TEXTO).is_ok()) };
-        if !vacio && !hay_texto {
-            return None;
-        }
         let fin = Instant::now() + Duration::from_millis(1200);
         while [VK_CONTROL, VK_MENU, VK_SHIFT, VK_LWIN, VK_RWIN].into_iter().any(abajo) {
             if Instant::now() > fin {
@@ -254,7 +301,7 @@ impl Papel {
             }
             sleep(Duration::from_millis(15));
         }
-        let antes = if hay_texto { Some(leer(self.duena())?) } else { None };
+        let antes = guardar(self.duena())?;
         let turno = unsafe { GetClipboardSequenceNumber() };
         if !con_control(VK_C) {
             return None;
@@ -268,9 +315,7 @@ impl Papel {
         }
         sleep(Duration::from_millis(30));
         let nuevo = leer(self.duena());
-        if let Some(a) = antes {
-            poner(self.duena(), &a);
-        }
+        reponer(self.duena(), &antes);
         nuevo.filter(|s| !s.trim().is_empty())
     }
 }
