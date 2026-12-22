@@ -52,3 +52,25 @@ La corrección del diccionario se comparó con la anterior en 40.000 frases al a
 - Whisper Small y Base ocupan mucho menos que Turbo, a cambio de más errores.
 - Con una API el Mac casi no trabaja, pero el audio sale de él.
 - La isla Mínima y la isla Gorrión son las que menos gastan.
+
+## Windows y Linux
+
+Medido el 22/12/2026 en las máquinas de GitHub Actions (x64, 4 núcleos virtuales, sin tarjeta gráfica) con la app instalada. La CPU es sobre un solo núcleo. Son máquinas virtuales: en un ordenador normal los tiempos deberían ser parecidos o mejores, pero no se ha medido.
+
+| | Windows Server 2025 | Ubuntu 22.04, X11 |
+|---|---:|---:|
+| Abrir la ventana | 0,11 s | 0,4 s |
+| Grabando, isla Consola | 1,2–2,2 % | 1,6–2,0 % |
+| En reposo | 0,0 % | 0,0 % |
+| Ventana abierta sin tocarla | 0,0 % | 0,2 % |
+| Transcribir 11 s de voz con Parakeet V3 | 1,6–2,9 s | 1,8–2,3 s |
+| Memoria con la ventana y sin modelo | 28–45 MB | 63 MB |
+| Memoria con Parakeet V3 cargado | 726 MB | 725 MB |
+| Ejecutable | 19,6 MB | 27,5 MB |
+
+- **Ubuntu, abrir y ventana quieta** se midieron en un contenedor arm64, no en x64.
+- **El modelo se suelta** a los 5 minutos sin dictar, o a los 20 en equipos con más de 9 GB.
+- **Windows reserva más de lo que usa.** Con el modelo cargado aparta 1,3 GB para los cálculos del motor, aunque toca 726 MB.
+- **Sin tarjeta gráfica.** La ventana y la isla se dibujan con la CPU y solo se repinta lo que cambia.
+- **Qué modelo elegir.** Parakeet V3 es el rápido. Whisper Turbo sin gráfica tarda casi tanto como lo que dura el audio: 8,3 s para 10 s de voz en un M5.
+

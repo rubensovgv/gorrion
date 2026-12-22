@@ -11,7 +11,7 @@
 
 # Expresa tus ideas más rápido, sin depender del teclado
 
-Pulsas un atajo, hablas y el texto aparece donde tienes el cursor: un correo, un chat, tu código. Gorrión es una app nativa para Mac. Es gratis, no pide cuenta y puede funcionar entera en tu ordenador.
+Pulsas un atajo, hablas y el texto aparece donde tienes el cursor: un correo, un chat, tu código. Gorrión es una app para Mac, Windows y Linux. Es gratis, no pide cuenta y puede funcionar entera en tu ordenador.
 
 <p align="center"><img src="docs/media/consola-es.webp" width="820" alt="La ventana de Gorrión, con carcasa gris clara y una pantalla LCD negra con la actividad del mes"></p>
 
@@ -20,7 +20,7 @@ Pulsas un atajo, hablas y el texto aparece donde tienes el cursor: un correo, un
 <table>
 <tr>
 <td width="50%"><img src="docs/media/modelos-es.webp" alt="Pantalla de modelos, con modelos locales y proveedores de API"></td>
-<td width="50%"><h3>Tú eliges quién te escucha</h3>Whisper o Parakeet en tu Mac. O tu propia clave de Groq, OpenAI, ElevenLabs, Gemini, Deepgram o Mistral. Se cambia con un interruptor.</td>
+<td width="50%"><h3>Tú eliges quién te escucha</h3>Whisper o Parakeet en tu ordenador. O tu propia clave de Groq, OpenAI, ElevenLabs, Gemini, Deepgram o Mistral. Se cambia con un interruptor.</td>
 </tr>
 <tr>
 <td><h3>Nunca tienes que repetirlo</h3>El audio se guarda en disco mientras hablas. Si un modelo falla, Gorrión lo intenta con otro. Si la app se cierra, la grabación te espera en Historial, igual que lo que cancelaste.</td>
@@ -28,7 +28,7 @@ Pulsas un atajo, hablas y el texto aparece donde tienes el cursor: un correo, un
 </tr>
 <tr>
 <td><img src="docs/media/diccionario-es.webp" alt="Pantalla de diccionario"></td>
-<td><h3>Escribe los nombres como tú</h3>Selecciona una palabra en cualquier sitio, pulsa <kbd>⇧</kbd> <kbd>⌃</kbd> <kbd>Espacio</kbd> y desde entonces todos los modelos la escriben bien.</td>
+<td><h3>Escribe los nombres como tú</h3>Selecciona una palabra en cualquier sitio, pulsa el atajo y desde entonces todos los modelos la escriben bien.</td>
 </tr>
 <tr>
 <td><h3>Ponlo a tu gusto</h3>Seis islas flotantes y siete colores. El gorrión abre el pico cuando hablas.</td>
@@ -46,18 +46,20 @@ Además:
 
 ## Atajos
 
-| Teclas | |
-|---|---|
-| <kbd>⌃</kbd> <kbd>Espacio</kbd> | Toca para empezar y parar, o mantén mientras hablas |
-| <kbd>⇧</kbd> <kbd>Esc</kbd> | Cancelar. La grabación se queda en Historial |
-| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> | Pegar otra vez el último dictado |
-| <kbd>⇧</kbd> <kbd>⌃</kbd> <kbd>Espacio</kbd> | Añadir el texto seleccionado al diccionario |
+| Mac | Windows y Linux | |
+|---|---|---|
+| <kbd>⌃</kbd> <kbd>Espacio</kbd> | <kbd>Ctrl</kbd> <kbd>Espacio</kbd> | Toca para empezar y parar, o mantén mientras hablas |
+| <kbd>⇧</kbd> <kbd>Esc</kbd> | <kbd>Mayús</kbd> <kbd>Esc</kbd> * | Cancelar. La grabación se queda en Historial |
+| <kbd>⌃</kbd> <kbd>⌥</kbd> <kbd>V</kbd> | <kbd>Ctrl</kbd> <kbd>Alt</kbd> <kbd>V</kbd> | Pegar otra vez el último dictado |
+| <kbd>⇧</kbd> <kbd>⌃</kbd> <kbd>Espacio</kbd> | <kbd>Ctrl</kbd> <kbd>Mayús</kbd> <kbd>Espacio</kbd> | Añadir el texto seleccionado al diccionario |
 
-Se pueden cambiar todos.
+Se pueden cambiar todos. * En Linux con Wayland, cancelar es <kbd>Ctrl</kbd> <kbd>Mayús</kbd> <kbd>⌫</kbd>.
 
 ## Instalar
 
-Todavía no hay una descarga lista. Llegará cuando Apple haya firmado la app. Mientras, puedes compilarla en unos minutos.
+Las descargas estarán en [Releases](https://github.com/rubensovgv/gorrion/releases) con la primera versión. Mientras, puedes compilarla en unos minutos.
+
+### Mac
 
 Necesitas un Mac con Apple Silicon, macOS 15 o posterior, [Xcode](https://apps.apple.com/app/xcode/id497799835) y CMake (`brew install cmake`).
 
@@ -74,20 +76,55 @@ Después abre Gorrión desde Aplicaciones, elige un modelo y acepta dos permisos
 
 La app se firma en tu propio Mac, con un certificado que no sale de él.
 
+### Windows
+
+Windows 10 u 11 de 64 bits. Se instala con `Gorrion-1.0.0-x64.exe`, sin permisos de administrador.
+
+El instalador no está firmado, así que Windows enseña «Windows protegió su PC». Pulsa **Más información** y **Ejecutar de todas formas**. Descárgalo solo de este repositorio.
+
+Si la app en la que escribes está abierta como administrador, Windows no deja pegar en ella. Gorrión copia el texto y te lo dice.
+
+### Linux
+
+De 64 bits, con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36 y siguientes).
+
+| | |
+|---|---|
+| Debian, Ubuntu, Mint | `sudo apt install ./gorrion_1.0.0_amd64.deb` |
+| Fedora | `sudo dnf install ./gorrion-1.0.0-1.x86_64.rpm` |
+| Otras | Da permiso de ejecución a `Gorrion-1.0.0-x86_64.AppImage` y ábrela |
+
+Lo que deja hacer cada escritorio:
+
+| | Atajos | Pegar | Isla | Icono en la barra |
+|---|---|---|---|---|
+| X11 | Sí | Sí | Sí | Sí |
+| GNOME (Wayland) | Con permiso, la primera vez | Con permiso, la primera vez | Sí | Con la extensión AppIndicator |
+| KDE Plasma (Wayland) | Sí | Con permiso, la primera vez | Sí | Sí |
+| Sway y parecidos | Pon `gorrion --alternar` en un atajo tuyo | Sí | Sí | Según la barra |
+
+En GNOME, para pegar hay que activar **Permitir la interacción remota** en el aviso del sistema. En Wayland la isla necesita XWayland, que viene de serie en esos escritorios.
+
+### Desinstalar
+
+Al desinstalar en Windows o Linux se va la app, pero no tus dictados, ajustes y modelos. Para borrarlos, elimina `%LOCALAPPDATA%\Gorrion` o `~/.local/share/gorrion`.
+
+Para compilarla en Windows o Linux, mira [docs/windows-linux.md](docs/windows-linux.md).
+
 ## Adónde va tu voz
 
 | | Audio | Necesita internet |
 |---|---|---|
-| **Modelo local** | Se queda en tu Mac | Solo para descargar el modelo |
+| **Modelo local** | Se queda en tu ordenador | Solo para descargar el modelo |
 | **API** | Va al proveedor que elijas, con tu clave | Siempre |
 
 Si fallan todos los modelos locales y has puesto una clave de API, Gorrión usa esa API como último recurso y te avisa. Se puede desactivar en Modelos.
 
-No hay servidor de Gorrión ni analíticas. Las claves de API se guardan en el Llavero de macOS.
+No hay servidor de Gorrión ni analíticas. Las claves de API se guardan en el almacén seguro del sistema: Llavero en Mac, Administrador de credenciales en Windows y Secret Service en Linux.
 
-## Ligero para tu Mac
+## Ligero de verdad
 
-Dibujar la isla usa alrededor del 4 % de un núcleo en un M4 Pro, y casi nada cuando no dictas. El modelo local sale de la memoria tras un rato sin usarse, antes en los Mac de 8 GB. Los números, y lo que probamos y descartamos, están en [docs/rendimiento.md](docs/rendimiento.md).
+Dibujar la isla usa alrededor del 4 % de un núcleo en un M4 Pro, y casi nada cuando no dictas. El modelo local sale de la memoria tras un rato sin usarse, antes en los equipos de 8 GB. En Windows y Linux no hace falta tarjeta gráfica: grabar usa en torno al 2 % de un núcleo y, en reposo, 0 %. Los números, y lo que probamos y descartamos, están en [docs/rendimiento.md](docs/rendimiento.md).
 
 ## Licencia
 
@@ -110,11 +147,12 @@ Se agradecen arreglos, funciones nuevas y traducciones. Empieza por [CONTRIBUTIN
 |---|---|
 | `Sources/GorrionCore` | Graba, transcribe, corrige y pega |
 | `Sources/Gorrion` | La ventana, la isla y la barra de menús |
+| `escritorio` | La app de Windows y Linux |
 | [docs/arquitectura.md](docs/arquitectura.md) | Cómo funciona y qué tiene que cumplir siempre |
 | [docs/mapa-funciones.md](docs/mapa-funciones.md) | Dónde vive cada función |
 | [docs/apis.md](docs/apis.md) | Comparativa de proveedores |
 
-Gorrión se apoya en [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [FluidAudio](https://github.com/FluidInference/FluidAudio), [Silero VAD](https://github.com/snakers4/silero-vad) y [Geist](https://github.com/vercel/geist-font). Ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+Gorrión se apoya en [whisper.cpp](https://github.com/ggml-org/whisper.cpp), [FluidAudio](https://github.com/FluidInference/FluidAudio), [Silero VAD](https://github.com/snakers4/silero-vad), [egui](https://github.com/emilk/egui) y [Geist](https://github.com/vercel/geist-font). Ver [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
 
 <p align="center"><img src="docs/media/gorrion.gif" width="440" alt="Un gorrión hecho de puntos, piando"></p>
 
