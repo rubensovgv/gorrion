@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import CoreAudio
 import FluidAudio
 import Synchronization
@@ -86,21 +87,77 @@ final class RecorderSink: Sendable {
     var failures = 0
   }
   let state = Mutex(State())
-  let write: @Sendable (Data, UInt64) throws -> Void
-  init(write: @escaping @Sendable (Data, UInt64) throws -> Void) { self.write = write }
+  let writeRaw: @Sendable (UnsafeRawBufferPointer, UInt64) throws -> Void
+  init(write: @escaping @Sendable (Data, UInt64) throws -> Void) {
+    self.writeRaw = { raw, offset in try write(Data(raw), offset) }
+  }
+  private init(raw: @escaping @Sendable (UnsafeRawBufferPointer, UInt64) throws -> Void) {
+    self.writeRaw = raw
+  }
+  static func direct(
+    _ write: @escaping @Sendable (UnsafeRawBufferPointer, UInt64) throws -> Void
+  ) -> RecorderSink {
+    RecorderSink(raw: write)
+  }
   func append(_ data: Data) throws {
+    try data.withUnsafeBytes { try append($0) }
+  }
+  func append(_ bytes: UnsafeRawBufferPointer) throws {
     try state.withLock { v in
-      v.pending.append(data)
+      if v.pending.isEmpty {
+        guard !bytes.isEmpty else { return }
+        do {
+          try writeRaw(bytes, v.written)
+          v.written += UInt64(bytes.count)
+          v.failures = 0
+        } catch {
+          v.pending.append(contentsOf: bytes)
+          v.failures += 1
+          if v.failures >= 60 { throw error }
+          if v.failures == 1 { report("buffer", error) }
+        }
+        return
+      }
+      if !bytes.isEmpty { v.pending.append(contentsOf: bytes) }
       do {
-        try write(v.pending, v.written)
+        try v.pending.withUnsafeBytes { try writeRaw($0, v.written) }
         v.written += UInt64(v.pending.count)
         v.pending.removeAll(keepingCapacity: true)
         v.failures = 0
       } catch {
         v.failures += 1
-        if v.failures >= 60 || data.isEmpty { throw error }
+        if v.failures >= 60 || bytes.isEmpty { throw error }
         if v.failures == 1 { report("buffer", error) }
       }
+    }
+  }
+}
+private final class OpenFile: Sendable {
+  let handle: Mutex<FileHandle?>
+  init(_ file: FileHandle) { handle = Mutex(file) }
+  func write(_ raw: UnsafeRawBufferPointer, at offset: UInt64) throws {
+    try handle.withLock { f in
+      guard let f else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(EBADF)) }
+      guard let base = raw.baseAddress, !raw.isEmpty else { return }
+      let fd = f.fileDescriptor
+      var done = 0
+      while done < raw.count {
+        let n = Darwin.pwrite(
+          fd, base.advanced(by: done), raw.count - done, off_t(offset) + off_t(done))
+        if n < 0 {
+          if errno == EINTR { continue }
+          throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+        }
+        if n == 0 { throw NSError(domain: NSPOSIXErrorDomain, code: Int(EIO)) }
+        done += n
+      }
+    }
+  }
+  func synchronize() throws { try handle.withLock { try $0?.synchronize() } }
+  func close() throws {
+    try handle.withLock { f in
+      defer { f = nil }
+      try f?.close()
     }
   }
 }
@@ -125,7 +182,7 @@ actor Capture {
   private var engine = AVAudioEngine()
   private let fondo: Fondo?
   private let session = UUID()
-  private var handle: FileHandle?
+  private var handle: OpenFile?
   private var converter = AudioConverter(sampleRate: 16000)
   private var observer: NSObjectProtocol?
   private var tapping = false
@@ -145,12 +202,9 @@ actor Capture {
       try Self.checkSpace(url.deletingLastPathComponent())
       meter.reset()
       try Data().write(to: url, options: .withoutOverwriting)
-      let file = try FileHandle(forWritingTo: url)
+      let file = OpenFile(try FileHandle(forWritingTo: url))
       handle = file
-      sink = RecorderSink { data, offset in
-        try file.seek(toOffset: offset)
-        try file.write(contentsOf: data)
-      }
+      sink = RecorderSink.direct { raw, offset in try file.write(raw, at: offset) }
       if let ready { for await _ in ready {} }
       try Task.checkCancellation()
       try await reconnect(settings.microphoneID)
@@ -225,12 +279,12 @@ actor Capture {
         x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
       }
       guard !x.isEmpty else { return }
-      do { try x.withUnsafeBytes { try sink.append(Data($0)) } } catch {
+      do { try x.withUnsafeBytes { try sink.append($0) } } catch {
         Task { @MainActor in failed?(error) }
         return
       }
       self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
-      meter.push(sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(x.count)))
+      meter.push(vDSP.rootMeanSquare(x))
     }
     node.installTap(onBus: 0, bufferSize: 1024, format: format, block: block)
     tapping = true
