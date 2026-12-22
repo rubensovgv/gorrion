@@ -18,7 +18,8 @@ use std::{
 
 const ACCIONES: [&str; 6] =
     ["--import-key", "--import-groq-key", "--list-models", "--install-model", "--transcribe", "--import-handy"];
-const MODOS: [&str; 9] = [
+const MODOS: [&str; 10] = [
+    "--salir",
     "--alternar",
     "--oculta",
     "--demo",
@@ -66,6 +67,7 @@ pub fn ayuda() -> &'static str {
         "gorrion [--oculta] [--alternar] [--data-dir CARPETA]
   --alternar                         Empieza o termina un dictado en la app abierta
   --oculta                           Abre sin ventana
+  --salir                            Cierra la app abierta
   --list-models
   --install-model MODELO
   --transcribe ARCHIVO.wav [--engine MODELO] [--language es|auto]
@@ -74,6 +76,7 @@ pub fn ayuda() -> &'static str {
         "gorrion [--oculta] [--alternar] [--data-dir FOLDER]
   --alternar                         Start or finish a dictation in the running app
   --oculta                           Open without a window
+  --salir                            Quit the running app
   --list-models
   --install-model MODEL
   --transcribe FILE.wav [--engine MODEL] [--language en|auto]

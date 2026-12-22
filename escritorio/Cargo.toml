@@ -5,7 +5,7 @@ members = ["motor", "nucleo", "app"]
 [workspace.package]
 version = "1.0.0"
 edition = "2024"
-license-file = "../LICENSE"
+license-file = "../LICENSE.md"
 
 [profile.release]
 opt-level = 3

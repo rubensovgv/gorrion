@@ -1,0 +1,21 @@
+[Desktop Entry]
+Type=Application
+Name=Gorrión
+GenericName=Dictation
+GenericName[es]=Dictado
+Comment=Speak and it types in any app
+Comment[es]=Habla y escribe en cualquier app
+Exec=gorrion
+Icon=app.gorrion.Gorrion
+Terminal=false
+Categories=Utility;AudioVideo;Audio;
+Keywords=dictation;voice;speech;transcribe;whisper;
+Keywords[es]=dictado;voz;transcribir;whisper;
+StartupWMClass=app.gorrion.Gorrion
+StartupNotify=true
+Actions=alternar;
+
+[Desktop Action alternar]
+Name=Start or finish dictating
+Name[es]=Empezar o terminar de dictar
+Exec=gorrion --alternar

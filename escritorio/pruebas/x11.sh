@@ -19,4 +19,5 @@ if ! pactl info >/dev/null 2>&1; then
     -L "module-remap-source master=voz.monitor source_name=micro source_properties=device.description=Micro" >/dev/null 2>&1
   pactl set-default-sink altavoz
   pactl set-default-source micro
+  parec -d micro --latency-msec=20 >/dev/null 2>&1 &
 fi

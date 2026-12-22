@@ -11,6 +11,9 @@ name = "gorrion_app"
 name = "gorrion"
 path = "src/main.rs"
 
+[build-dependencies]
+embed-resource = "3"
+
 [dependencies]
 accesskit_winit = "0.34"
 gorrion-motor = { path = "../motor" }
