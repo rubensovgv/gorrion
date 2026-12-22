@@ -424,6 +424,7 @@ pub struct Estado {
     pub settings: AppSettings,
     pub shortcuts: Shortcuts,
     pub shortcut_problems: BTreeMap<ShortcutAction, ShortcutProblem>,
+    pub shortcut_labels: BTreeMap<ShortcutAction, String>,
     pub microphones: Vec<AudioDevice>,
     pub microphone_permission: PermissionState,
     pub paste_permission: PermissionState,

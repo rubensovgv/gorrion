@@ -445,6 +445,10 @@ impl Gorrion {
         });
     }
 
+    pub fn atajos_del_escritorio(&self) {
+        self.buzon.ya(|m| m.p.teclado.abrir_ajustes());
+    }
+
     pub fn cargar_claves(&self) {
         self.buzon.ya(Modelo::cargar_claves);
     }
@@ -630,6 +634,7 @@ impl Modelo {
         self.e.paste_permission = self.p.entrega.permiso();
         self.e.microphones = self.p.microfonos.lista();
         self.e.capabilities = self.p.sesion.capacidades();
+        self.e.shortcut_labels = self.p.teclado.rotulos();
     }
 
     fn precargar(&mut self) {
@@ -1640,7 +1645,7 @@ impl Modelo {
                 }
             }
         }
-        unicos.remove(&ShortcutAction::Cancel);
+        self.p.teclado.preparar_cancelar(unicos.remove(&ShortcutAction::Cancel).as_ref());
         let buzon = self.buzon.clone();
         problemas.extend(self.p.teclado.configurar(
             &unicos,

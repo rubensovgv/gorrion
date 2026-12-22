@@ -44,9 +44,15 @@ pub trait Altavoz: Send + Sync {
 
 pub trait Teclado: Send + Sync {
     fn configurar(&self, atajos: &Shortcuts, pulsar: Pulsar) -> BTreeMap<ShortcutAction, ShortcutProblem>;
+    /// En los escritorios que registran todo de una vez, el de cancelar se da antes de `configurar`.
+    fn preparar_cancelar(&self, _: Option<&Shortcut>) {}
     fn cancelar(&self, atajo: Option<&Shortcut>) -> bool;
     fn parar(&self);
     fn teclas_pulsadas(&self) -> bool;
+    fn rotulos(&self) -> BTreeMap<ShortcutAction, String> {
+        BTreeMap::new()
+    }
+    fn abrir_ajustes(&self) {}
 }
 
 pub trait Entrega: Send + Sync {
