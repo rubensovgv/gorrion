@@ -6,7 +6,10 @@ use gorrion_nucleo::{
     fondo::{BAJADO, Fondo},
     plataforma::{Altavoz, Salida},
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use uuid::Uuid;
 
 struct Dentro {
@@ -137,5 +140,49 @@ fn se_recupera_tras_morir() {
         f.cerrar();
         assert!(casi(a.ver(0).volumen, if usuario { 0.8 } else { 0.375 }) && !a.ver(0).silencio);
         assert!(!raiz.path().join("output.json").exists());
+    }
+}
+
+struct Tardon(Mutex<Vec<(Instant, Salida)>>);
+
+impl Tardon {
+    fn poner(&self, f: impl FnOnce(&mut Salida)) -> bool {
+        let mut v = self.0.lock().unwrap();
+        let mut s = v.last().unwrap().1.clone();
+        f(&mut s);
+        v.push((Instant::now(), s));
+        true
+    }
+}
+
+impl Altavoz for Tardon {
+    fn leer(&self, _: Option<&str>) -> Option<Salida> {
+        let v = self.0.lock().unwrap();
+        v.iter().rev().find(|(t, _)| t.elapsed() > Duration::from_millis(30)).or(v.first()).map(|x| x.1.clone())
+    }
+    fn volumen(&self, _: &str, v: f32) -> bool {
+        self.poner(|s| s.volumen = v)
+    }
+    fn silencio(&self, _: &str, v: bool) -> bool {
+        self.poner(|s| s.silencio = v)
+    }
+    fn sonar(&self, _: &[f32], _: usize, _: f32, _: &mut dyn FnMut(usize) -> bool) -> Res<()> {
+        Ok(())
+    }
+}
+
+#[test]
+fn vuelve_aunque_el_sistema_tarde_en_contarlo() {
+    for modo in [Lower, Mute] {
+        let raiz = tempfile::tempdir().unwrap();
+        let a = Arc::new(Tardon(Mutex::new(vec![(Instant::now(), salida("a", 0.8))])));
+        let f = Fondo::nuevo(raiz.path(), a.clone());
+        let id = Uuid::new_v4();
+        f.empezar(id, modo);
+        pausa(300);
+        f.terminar(id);
+        let fin = || a.0.lock().unwrap().last().unwrap().1.clone();
+        assert!(cierto(4.0, || casi(fin().volumen, 0.8) && !fin().silencio), "{modo:?}: {:?}", fin());
+        assert!(cierto(1.0, || !raiz.path().join("output.json").exists()));
     }
 }

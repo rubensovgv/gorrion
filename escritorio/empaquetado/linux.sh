@@ -24,6 +24,7 @@ for f in "$aqui"/iconos/*.png; do
   n="$(basename "$f" .png)"
   install -Dm644 "$f" "$r/usr/share/icons/hicolor/${n}x$n/apps/app.gorrion.Gorrion.png"
 done
+install -Dm644 "$aqui/iconos/simbolico.svg" "$r/usr/share/icons/hicolor/symbolic/apps/app.gorrion.Gorrion-symbolic.svg"
 install -m644 "$raiz/../LICENSE.md" "$raiz/../THIRD_PARTY_NOTICES.md" "$doc/"
 cp "$doc/LICENSE.md" "$doc/copyright"
 python3 "$aqui/licencias.py" "$doc/licencias.txt"
@@ -67,6 +68,7 @@ cp -a $r/. %{buildroot}/
 /usr/share/applications/app.gorrion.Gorrion.desktop
 /usr/share/metainfo/app.gorrion.Gorrion.metainfo.xml
 /usr/share/icons/hicolor/*/apps/app.gorrion.Gorrion.png
+/usr/share/icons/hicolor/symbolic/apps/app.gorrion.Gorrion-symbolic.svg
 /usr/share/doc/gorrion
 FIN
 rpmbuild -bb --quiet --define "_topdir $obra/rpm" --define "_build_id_links none" --define "__strip /bin/true" --define "_binary_payload w19.zstdio" "$obra/gorrion.spec"

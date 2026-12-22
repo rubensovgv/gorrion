@@ -194,6 +194,9 @@ impl App {
             self.vista.pagina = p;
         }
         self.p.modelo.ordenar(Orden::Refrescar);
+        if self.p.modelo.estado().settings.engine.is_cloud() {
+            self.p.modelo.ordenar(Orden::CargarClaves);
+        }
         let correo = self.correo.clone();
         let _ = std::thread::Builder::new().name("entorno".into()).spawn(move || {
             tema::poner_quieto(entorno::movimiento_reducido());

@@ -1,5 +1,5 @@
 use super::{Accion, Avisar, Icono, Linea, Peticion, hacer, menu};
-use crate::orden::Modelo;
+use crate::{orden::Modelo, plataforma::linux::entorno};
 use ksni::{
     MenuItem, ToolTip,
     blocking::{Handle, TrayMethods},
@@ -11,6 +11,7 @@ struct Pajaro {
     modelo: Arc<dyn Modelo>,
     avisar: Avisar,
     icono: Icono,
+    simbolico: bool,
 }
 
 impl Pajaro {
@@ -60,6 +61,10 @@ impl ksni::Tray for Pajaro {
         "Gorrión".into()
     }
 
+    fn icon_name(&self) -> String {
+        if self.simbolico && !self.icono.graba { "app.gorrion.Gorrion-symbolic".into() } else { String::new() }
+    }
+
     fn icon_pixmap(&self) -> Vec<ksni::Icon> {
         [22, 44]
             .into_iter()
@@ -91,7 +96,7 @@ pub struct Bandeja(Handle<Pajaro>);
 impl Bandeja {
     pub fn abrir(modelo: Arc<dyn Modelo>, avisar: Avisar) -> Option<Self> {
         let icono = Icono::de(&modelo.estado());
-        Pajaro { modelo, avisar, icono }.spawn().ok().map(Self)
+        Pajaro { modelo, avisar, icono, simbolico: entorno::hay_simbolico() }.spawn().ok().map(Self)
     }
 
     pub fn pintar(&self, icono: Icono) {

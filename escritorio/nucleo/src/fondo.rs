@@ -20,6 +20,7 @@ use uuid::Uuid;
 pub const BAJADO: f32 = 0.35;
 /// CRÍTICO: algunos auriculares solo tienen 16 escalones; una lectura redondeada no es un cambio del usuario.
 const ESCALON: f32 = 0.035;
+const ASIENTO: Duration = Duration::from_millis(80);
 
 #[derive(Clone, Copy, Serialize, Deserialize)]
 struct Nivel {
@@ -184,9 +185,21 @@ impl Obra {
                 self.devolver(&viejo, false);
             }
             self.bajar(s);
-        } else if !self.ignorado && self.tocado(&s) {
-            self.abandonar(&s);
+        } else if !self.ignorado {
+            if let Some(s) = self.mano_ajena(s) {
+                self.abandonar(&s);
+            }
         }
+    }
+
+    /// CRÍTICO: PipeWire y PulseAudio tardan unos milisegundos en contar un cambio propio. Sin releer,
+    /// ese retraso parece un cambio del usuario y el volumen no vuelve.
+    fn mano_ajena(&self, s: Salida) -> Option<Salida> {
+        if !self.tocado(&s) {
+            return None;
+        }
+        thread::sleep(ASIENTO);
+        self.altavoz.leer(Some(&s.uid)).filter(|s| self.tocado(s))
     }
 
     fn tocado(&self, s: &Salida) -> bool {
@@ -251,7 +264,7 @@ impl Obra {
                     (inicio + Duration::from_millis(15 * paso as u64)).saturating_duration_since(Instant::now()),
                 );
                 if let Some(ahora) = self.altavoz.leer(Some(&s.uid)) {
-                    if self.tocado(&ahora) {
+                    if let Some(ahora) = self.mano_ajena(ahora) {
                         self.abandonar(&ahora);
                         return;
                     }
@@ -278,7 +291,7 @@ impl Obra {
         let (Some(n), Some(s)) = (self.guardado.get(uid).copied(), self.altavoz.leer(Some(uid))) else {
             return;
         };
-        if self.tocado(&s) {
+        if let Some(s) = self.mano_ajena(s.clone()) {
             return self.abandonar(&s);
         }
         if n.silencio && self.altavoz.silencio(uid, false) {
