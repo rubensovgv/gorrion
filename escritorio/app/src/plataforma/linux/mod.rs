@@ -98,7 +98,10 @@ impl Teclado for Linux {
     }
 
     fn teclas_pulsadas(&self) -> bool {
-        !self.wayland && self.equis.as_ref().is_some_and(|e| e.teclas_pulsadas())
+        if self.wayland {
+            return self.portal_atajos().is_some_and(|p| p.teclas_pulsadas());
+        }
+        self.equis.as_ref().is_some_and(|e| e.teclas_pulsadas())
     }
 
     fn rotulos(&self) -> BTreeMap<ShortcutAction, String> {
