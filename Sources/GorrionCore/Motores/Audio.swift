@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import FluidAudio
 import Foundation
 
@@ -8,7 +9,33 @@ enum Audio {
   }
   static func read(_ url: URL) throws -> [Float] {
     if url.pathExtension == "pcm" {
-      return try Data(contentsOf: url).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+      let fd = open(url.path, O_RDONLY)
+      guard fd >= 0 else { throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno)) }
+      defer { close(fd) }
+      var st = stat()
+      guard fstat(fd, &st) == 0 else {
+        throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+      }
+      let count = Int(st.st_size) / MemoryLayout<Float>.stride
+      guard count > 0 else { return [] }
+      return try [Float](unsafeUninitializedCapacity: count) { buf, initialized in
+        guard let base = UnsafeMutableRawBufferPointer(buf).baseAddress else {
+          initialized = 0
+          return
+        }
+        let total = count * MemoryLayout<Float>.stride
+        var done = 0
+        while done < total {
+          let n = Darwin.read(fd, base.advanced(by: done), total - done)
+          if n < 0 {
+            if errno == EINTR { continue }
+            throw NSError(domain: NSPOSIXErrorDomain, code: Int(errno))
+          }
+          if n == 0 { break }
+          done += n
+        }
+        initialized = done / MemoryLayout<Float>.stride
+      }
     }
     return try AudioConverter(sampleRate: 16000).resampleAudioFile(url)
   }
@@ -109,8 +136,21 @@ enum Audio {
     var voice: Double { Voice.analyze(samples).seconds }
   }
   static func chunks(_ x: [Float], seconds: Int, balanced: Bool = false) -> [Piece] {
-    let energies = stride(from: 0, to: x.count, by: 320).map { start in
-      x[start..<min(start + 320, x.count)].reduce(Float.zero) { $0 + $1 * $1 } / 320
+    guard !x.isEmpty else { return [] }
+    let end = (x.count + 319) / 320
+    let energies = x.withUnsafeBufferPointer { buf -> [Float] in
+      guard let base = buf.baseAddress else { return [] }
+      let total = buf.count
+      return [Float](unsafeUninitializedCapacity: end) { out, initialized in
+        for i in 0..<end {
+          let start = i * 320
+          let len = min(320, total - start)
+          var sum: Float = 0
+          vDSP_svesq(base + start, 1, &sum, vDSP_Length(len))
+          out[i] = sum / 320
+        }
+        initialized = end
+      }
     }
     guard !energies.isEmpty else { return [] }
     let nonzero = energies.filter { $0 > 0 }.sorted()
@@ -120,12 +160,15 @@ enum Audio {
     guard energies.contains(where: { $0 > gate }) else { return [] }
     var i = 0
     var result = [Piece]()
-    let end = energies.count
     while i < end {
       var j = min(end, (balanced ? result.count * seconds * 50 : i) + seconds * 50)
       if j < end { j = (max(i + 1, j - 400)..<j).min { energies[$0] < energies[$1] }! }
       if j > i {
-        result.append(Piece(samples: Array(x[i * 320..<min(j * 320, x.count)])))
+        if i == 0 && j == end {
+          result.append(Piece(samples: x))
+        } else {
+          result.append(Piece(samples: Array(x[i * 320..<min(j * 320, x.count)])))
+        }
       }
       i = j
     }
