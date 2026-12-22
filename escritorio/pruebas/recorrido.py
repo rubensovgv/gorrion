@@ -124,6 +124,7 @@ class Windows:
     def delante(self): return self.titulo(ctypes.c_void_p(self.u.GetForegroundWindow()))
 
     def enfoca(self, v):
+        if self.u.GetForegroundWindow() == v[0].value: return
         self.toca(self.ALT); self.u.ShowWindow(v[0], 9); self.u.SetForegroundWindow(v[0]); time.sleep(0.4)
 
     def foto(self, ruta):
@@ -177,7 +178,11 @@ registro = open(salida / "registro.txt", "w")
 
 def bien(que, si, detalle=""):
     print(("bien · " if si else "MAL  · ") + que + ("" if si else f": {detalle}"), flush=True)
-    if not si: fallos.append(que); s.foto(salida / f"mal-{len(fallos)}.png")
+    if si: return
+    fallos.append(que); s.foto(salida / f"mal-{len(fallos)}.png")
+    if win or not app: return
+    print(f"  proceso: {app.poll()}, ventana: {s.ventana()}, a la vista: {s.x('search', '--onlyvisible', '--name', '.')!r}", flush=True)
+    if shutil.which("gdb"): subprocess.run(["sudo", "-n", "gdb", "-p", str(app.pid), "-batch", "-ex", "thread apply all bt 25"], stderr=subprocess.DEVNULL)
 
 
 def abrir(*mas): return subprocess.Popen([a.app, "--data-dir", str(datos), *mas], stdout=registro, stderr=registro)
@@ -213,20 +218,21 @@ def cpu(p, segundos):
     return round((s.medir(p)[0] - c) / (time.time() - t) * 100, 1)
 
 
-editor = None
+app = editor = None
 
 def ventana():
     global app
     t = time.time(); app = abrir()
     bien("abre su ventana", espera(s.ventana, 20))
     medidas["abrir_s"] = round(time.time() - t, 2)
+    if not s.ventana(): print("  tardó", bool(espera(s.ventana, 60)), round(time.time() - t, 1), flush=True)
     time.sleep(6.2); s.foto(salida / "01-bienvenida.png")
     s.enfoca(s.ventana()); s.escribe("Ana"); time.sleep(0.3); s.toca(s.INTRO)
     bien("la bienvenida guarda el nombre", espera(lambda: ajustes().get("userName") == "Ana" and ajustes()["welcomed"], 5), ajustes())
     time.sleep(4.8); s.foto(salida / "02-actividad.png")
     pagina(3)
     if a.bajar:
-        pulsa(813, 336); time.sleep(1); s.foto(salida / "03-bajando.png")
+        pulsa(813, 357); time.sleep(1); s.foto(salida / "03-bajando.png")
         bien("baja un modelo de internet", espera(lambda: list((datos / "Models/whisperBase").glob("*.bin")), 180), [str(x) for x in datos.rglob("*")])
     pulsa(330, 136)
     bien("se elige Parakeet", espera(lambda: ajustes().get("engine") == "parakeetV3", 3), ajustes().get("engine"))
