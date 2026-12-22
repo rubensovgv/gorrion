@@ -412,6 +412,7 @@ pub struct Estado {
     pub phase: DictationPhase,
     pub notice: Option<Notice>,
     pub notice_id: u64,
+    pub notices: Vec<(u64, Notice)>,
     pub rescue: Option<RescueReason>,
     pub testing_microphone: bool,
     pub history: Vec<HistoryEntry>,

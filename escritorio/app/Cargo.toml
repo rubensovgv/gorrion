@@ -7,9 +7,21 @@ license-file.workspace = true
 [lib]
 name = "gorrion_app"
 
+[[bin]]
+name = "gorrion"
+path = "src/main.rs"
+
 [dependencies]
+accesskit_winit = "0.34"
 gorrion-motor = { path = "../motor" }
 gorrion-nucleo = { path = "../nucleo" }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+egui = { version = "0.38", default-features = false }
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
+image = { version = "0.25", default-features = false, features = ["png"] }
+softbuffer = "0.4"
+uuid = "1"
+winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = "7"
@@ -26,11 +38,14 @@ zbus = { version = "5", default-features = false, features = ["blocking-api", "a
 wasapi = "0.28"
 windows = { version = "0.62", features = [
   "Win32_Foundation",
+  "Win32_Globalization",
   "Win32_Graphics_Gdi",
   "Win32_Media_Audio",
   "Win32_Media_Audio_Endpoints",
+  "Win32_Security",
   "Win32_Security_Credentials",
   "Win32_Storage_FileSystem",
+  "Win32_System_Console",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
   "Win32_System_LibraryLoader",

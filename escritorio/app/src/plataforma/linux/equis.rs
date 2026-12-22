@@ -280,7 +280,17 @@ impl Equis {
         }
     }
 
+    // CRÍTICO: mientras la tecla del atajo sigue abajo, X11 nos da a nosotros todo el teclado y el pegado se perdería.
+    fn atajo_abajo(&self) -> bool {
+        let codigos: Vec<u8> = cerrar(&self.dentro).abajo.iter().map(|a| a.0).collect();
+        let mapa = self.con.query_keymap().ok().and_then(|c| c.reply().ok());
+        mapa.is_some_and(|m| codigos.iter().any(|c| m.keys[usize::from(c / 8)] >> (c % 8) & 1 == 1))
+    }
+
     pub fn teclas_pulsadas(&self) -> bool {
+        if self.atajo_abajo() {
+            return true;
+        }
         self.con
             .query_pointer(self.raiz)
             .ok()
@@ -299,7 +309,7 @@ impl Equis {
         hecho().unwrap_or(false)
     }
 
-    /// Mayús+Insertar pega en editores y también en terminales, donde Ctrl+V significa otra cosa.
+    /// CRÍTICO: Mayús+Insertar pega en editores y también en terminales, donde Ctrl+V significa otra cosa.
     pub fn pegar(&self) -> Result<(), Unpasted> {
         let hecho = || -> Option<()> {
             let (mayus, insertar) = (42 + 8, 110 + 8);

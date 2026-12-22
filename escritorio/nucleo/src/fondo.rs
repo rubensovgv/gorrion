@@ -81,7 +81,6 @@ impl Fondo {
         f32::from_bits(self.factor.load(Ordering::Relaxed))
     }
 
-    /// Espera como mucho 200 ms a que la música baje; la grabación no depende de ello.
     pub fn empezar(&self, sesion: Uuid, modo: BackgroundAudio) -> Option<Receiver<()>> {
         if modo == BackgroundAudio::Keep {
             return None;
@@ -196,7 +195,6 @@ impl Obra {
             .is_some_and(|n| (n.esperado - s.volumen).abs() >= ESCALON || n.silencio != s.silencio)
     }
 
-    /// El usuario ha movido el volumen: manda lo suyo.
     fn abandonar(&mut self, s: &Salida) {
         self.ignorado = true;
         self.poner_factor(1.0);

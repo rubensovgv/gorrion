@@ -1,9 +1,10 @@
 #!/bin/bash
-export XDG_RUNTIME_DIR=/tmp/run DISPLAY=:9 XDG_CURRENT_DESKTOP=openbox
+export DISPLAY=${GORRION_PANTALLA:-:9}
+export XDG_RUNTIME_DIR=/tmp/run${DISPLAY#:} XDG_CURRENT_DESKTOP=openbox
 unset WAYLAND_DISPLAY
 mkdir -p "$XDG_RUNTIME_DIR" && chmod 700 "$XDG_RUNTIME_DIR"
 if ! xdpyinfo >/dev/null 2>&1; then
-  Xvfb :9 -screen 0 1280x800x24 +extension RANDR >/dev/null 2>&1 &
+  Xvfb $DISPLAY -screen 0 1280x800x24 +extension RANDR >/dev/null 2>&1 &
   for _ in $(seq 50); do xdpyinfo >/dev/null 2>&1 && break; sleep 0.1; done
   setxkbmap us
   openbox >/dev/null 2>&1 &

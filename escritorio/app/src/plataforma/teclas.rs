@@ -104,3 +104,49 @@ pub const TECLAS: &[Tecla] = &[
 pub fn buscar(codigo: &str) -> Option<&'static Tecla> {
     TECLAS.iter().find(|t| t.codigo == codigo)
 }
+
+pub fn rotulo(codigo: &str) -> Option<String> {
+    let t = buscar(codigo)?;
+    let propio = codigo.starts_with("Key") || codigo.starts_with("Digit") || !t.rotulo.chars().any(char::is_alphanumeric);
+    let visto = if propio && !codigo.starts_with("Arrow") { dibujada(t) } else { None };
+    Some(visto.unwrap_or_else(|| t.rotulo.to_string()))
+}
+
+#[cfg(windows)]
+fn dibujada(t: &Tecla) -> Option<String> {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{MAPVK_VK_TO_CHAR, MAPVK_VSC_TO_VK_EX, MapVirtualKeyW};
+    let c = unsafe {
+        let vk = MapVirtualKeyW(u32::from(t.barrido), MAPVK_VSC_TO_VK_EX);
+        MapVirtualKeyW(vk, MAPVK_VK_TO_CHAR)
+    };
+    let letra = char::from_u32(c & 0x7FFF_FFFF)?;
+    (!letra.is_control() && !letra.is_whitespace()).then(|| letra.to_uppercase().collect())
+}
+
+#[cfg(target_os = "linux")]
+fn dibujada(t: &Tecla) -> Option<String> {
+    use std::{collections::HashMap, sync::OnceLock};
+    use x11rb::protocol::xproto::ConnectionExt;
+    static MAPA: OnceLock<HashMap<u16, String>> = OnceLock::new();
+    let leer = || -> Option<HashMap<u16, String>> {
+        let (x, _) = x11rb::connect(None).ok()?;
+        let r = x.get_keyboard_mapping(8, 128).ok()?.reply().ok()?;
+        let n = usize::from(r.keysyms_per_keycode).max(1);
+        let letra = |s: u32| match s {
+            0x20..=0x7E | 0xA0..=0xFF => char::from_u32(s),
+            0x0100_0100..=0x0110_FFFF => char::from_u32(s - 0x0100_0000),
+            _ => None,
+        };
+        let una = |(i, k): (usize, &[u32])| {
+            let c = letra(*k.first()?).filter(|c| !c.is_whitespace())?;
+            Some((i as u16, c.to_uppercase().collect::<String>()))
+        };
+        Some(r.keysyms.chunks(n).enumerate().filter_map(una).collect())
+    };
+    MAPA.get_or_init(|| leer().unwrap_or_default()).get(&t.evdev).cloned()
+}
+
+#[cfg(target_os = "macos")]
+fn dibujada(_: &Tecla) -> Option<String> {
+    None
+}

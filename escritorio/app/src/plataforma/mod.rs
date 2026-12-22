@@ -6,15 +6,15 @@ pub mod teclas;
 #[cfg(target_os = "linux")]
 pub mod linux;
 #[cfg(target_os = "linux")]
-pub use linux::{isla::Isla, sistema};
+pub use linux::{entorno, isla::Isla, sistema};
 #[cfg(target_os = "macos")]
 pub mod muestra;
 #[cfg(target_os = "macos")]
-pub use muestra::{Isla, sistema};
+pub use muestra::{Isla, entorno, sistema};
 #[cfg(windows)]
 pub mod windows;
 #[cfg(windows)]
-pub use windows::{isla::Isla, sistema};
+pub use windows::{entorno, isla::Isla, sistema};
 
 /// ARQUITECTURA: cierto mientras la ventana de Gorrión tiene el foco. Nunca se pega dentro de ella.
 pub static PROPIA: AtomicBool = AtomicBool::new(false);

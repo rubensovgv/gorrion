@@ -233,7 +233,7 @@ impl Papel {
         }
     }
 
-    /// Pide la copia a la app y devuelve el portapapeles a como estaba. Nunca en un terminal: allí Ctrl+C corta el programa.
+    /// CRÍTICO: pide la copia a la app y devuelve el portapapeles a como estaba. Nunca en un terminal: allí Ctrl+C corta el programa.
     fn copiando(&self) -> Option<String> {
         let (w, _) = delante();
         let mut b = [0u16; 128];

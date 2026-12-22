@@ -272,7 +272,6 @@ impl Portal {
         self.estado.lock().unwrap_or_else(|e| e.into_inner()).pulsar = None;
     }
 
-    /// Abre los ajustes de atajos del escritorio.
     pub fn abrir_ajustes(&self) -> bool {
         let Some(s) = self.estado.lock().unwrap_or_else(|e| e.into_inner()).sesion.clone() else { return false };
         self.atajos >= 2
