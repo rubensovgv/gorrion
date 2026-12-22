@@ -128,6 +128,8 @@ pub fn plazo(muestras: usize) -> f64 {
     (muestras as f64 / 16000.0 * 10.0).max(180.0)
 }
 
+/// ARQUITECTURA: con un corte a media palabra, Parakeet contesta vacío o una palabra suelta.
+/// Aquí solo llega audio con voz, así que se insiste con silencio alrededor y, al final, por mitades.
 fn parakeet(p: &mut Parakeet, x: &[f32], parar: &(dyn Fn() -> bool + Sync)) -> Res<String> {
     let fallo = || Fallo::di(t("El modelo no terminó", "The model did not finish"));
     let corto = x.len() < 48000;
@@ -135,13 +137,48 @@ fn parakeet(p: &mut Parakeet, x: &[f32], parar: &(dyn Fn() -> bool + Sync)) -> R
     let entrada: Vec<f32> =
         if corto && pico > 0.0 { x.iter().map(|v| v * 0.6 / pico).collect() } else { x.to_vec() };
     let texto = p.escuchar(&entrada, hilos(), parar).ok_or_else(fallo)?;
-    if corto && voz::limpiar(&texto, false).is_empty() {
-        let mut margen = vec![0.0; 3200];
-        margen.extend(entrada);
-        margen.resize(margen.len() + 8000, 0.0);
-        return p.escuchar(&margen, hilos(), parar).ok_or_else(fallo);
+    let palabras = |s: &str| voz::limpiar(s, false).split_whitespace().count();
+    let bastan = if corto { 1 } else { 2 };
+    let mut mejor = texto;
+    let margenes: &[(usize, usize)] = if corto { &[(3200, 8000)] } else { &[(16000, 32000), (3200, 8000)] };
+    for (antes, despues) in margenes {
+        if palabras(&mejor) >= bastan {
+            return Ok(mejor);
+        }
+        let Some(otro) = p.escuchar(&con_margen(&entrada, *antes, *despues), hilos(), parar) else {
+            return Ok(mejor);
+        };
+        if palabras(&otro) > palabras(&mejor) {
+            mejor = otro;
+        }
     }
-    Ok(texto)
+    if corto || palabras(&mejor) >= bastan {
+        return Ok(mejor);
+    }
+    let (a, b) = entrada.split_at(pausa(&entrada));
+    let mitades: Vec<String> = [a, b]
+        .iter()
+        .filter_map(|m| p.escuchar(&con_margen(m, 3200, 8000), hilos(), parar))
+        .map(|s| s.trim().to_string())
+        .filter(|s| palabras(s) > 0)
+        .collect();
+    let otro = mitades.join(" ");
+    Ok(if palabras(&otro) > palabras(&mejor) { otro } else { mejor })
+}
+
+fn con_margen(x: &[f32], antes: usize, despues: usize) -> Vec<f32> {
+    let mut v = vec![0.0; antes];
+    v.extend_from_slice(x);
+    v.resize(v.len() + despues, 0.0);
+    v
+}
+
+fn pausa(x: &[f32]) -> usize {
+    let energia = |i: usize| x[i..(i + 1600).min(x.len())].iter().map(|v| v * v).sum::<f32>();
+    (x.len() / 4..x.len() * 3 / 4)
+        .step_by(320)
+        .min_by(|a, b| energia(*a).total_cmp(&energia(*b)))
+        .map_or(x.len() / 2, |i| (i + 800).min(x.len()))
 }
 
 fn whisper(
