@@ -1,5 +1,4 @@
 import AVFoundation
-import Accelerate
 import FluidAudio
 import Foundation
 
@@ -137,22 +136,9 @@ enum Audio {
   }
   static func chunks(_ x: [Float], seconds: Int, balanced: Bool = false) -> [Piece] {
     guard !x.isEmpty else { return [] }
-    let end = (x.count + 319) / 320
-    let energies = x.withUnsafeBufferPointer { buf -> [Float] in
-      guard let base = buf.baseAddress else { return [] }
-      let total = buf.count
-      return [Float](unsafeUninitializedCapacity: end) { out, initialized in
-        for i in 0..<end {
-          let start = i * 320
-          let len = min(320, total - start)
-          var sum: Float = 0
-          vDSP_svesq(base + start, 1, &sum, vDSP_Length(len))
-          out[i] = sum / 320
-        }
-        initialized = end
-      }
+    let energies = stride(from: 0, to: x.count, by: 320).map { start in
+      x[start..<min(start + 320, x.count)].reduce(Float.zero) { $0 + $1 * $1 } / 320
     }
-    guard !energies.isEmpty else { return [] }
     let nonzero = energies.filter { $0 > 0 }.sorted()
     guard !nonzero.isEmpty else { return [] }
     let floor = nonzero[nonzero.count / 10]
@@ -160,6 +146,7 @@ enum Audio {
     guard energies.contains(where: { $0 > gate }) else { return [] }
     var i = 0
     var result = [Piece]()
+    let end = energies.count
     while i < end {
       var j = min(end, (balanced ? result.count * seconds * 50 : i) + seconds * 50)
       if j < end { j = (max(i + 1, j - 400)..<j).min { energies[$0] < energies[$1] }! }

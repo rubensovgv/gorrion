@@ -25,8 +25,23 @@ La transcripción tarda y acierta lo mismo que antes.
 - **La memoria del modelo.** Whisper Turbo ocupa unos 600 MB. Se suelta tras 20 minutos sin dictar, o tras 5 en un Mac de 8 GB. Cargarlo de nuevo cuesta 0,2 s, y hasta 4 s si macOS ya lo había sacado de la memoria.
 - **Símbolos e iconos repetidos** dentro de la app.
 
+## Segunda pasada: la mecánica
+
+Medido en un Mac mini M5 Pro.
+
+| | Antes | Después |
+|---|---:|---:|
+| Corregir 750 palabras con 50 términos en el diccionario | 222 ms | 2,3 ms |
+| Preparar para escuchar un dictado de 15 min | 348 ms y 32 MB en disco | 4 ms y nada en disco |
+| Dibujar la onda de un dictado de 15 min | 110 MB de memoria | 0,25 MB |
+| Leer un dictado de 15 min para transcribirlo | 110 MB de memoria | 55 MB |
+| Guardar 106 s de audio mientras se graba | 12,8 ms | 9,6 ms |
+
+La corrección del diccionario se comparó con la anterior en 40.000 frases al azar, sin ninguna diferencia.
+
 ## Qué se probó y se descartó
 
+- **Calcular con vDSP dónde se corta el audio.** Ahorra 3 ms en 15 minutos, pero redondea distinto y podría mover un corte.
 - **Acortar la ventana de audio de Whisper** (`audio_ctx`). Es un 40 % más rápido, pero cambió 27 de 479 palabras en dictados reales. No compensa.
 - **Más o menos hilos de CPU.** Sin diferencia: el trabajo lo hace la gráfica.
 - **Quitar la detección de voz.** Tarda entre 4 y 190 ms y evita que el modelo invente texto en los silencios.

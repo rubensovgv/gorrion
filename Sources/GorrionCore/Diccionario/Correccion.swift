@@ -197,6 +197,8 @@ enum Words {
     var targetMap = [String: Int]()
     var phoneticMap = [String: [Int]]()
     var nearByFirst = [Character: [(Int, String)]]()
+    var targets = [String]()
+    targets.reserveCapacity(terms.count)
     exactMap.reserveCapacity(terms.count)
     targetMap.reserveCapacity(terms.count)
     phoneticMap.reserveCapacity(terms.count)
@@ -206,6 +208,7 @@ enum Words {
         aliasMap[alias.lowercased()] = idx
       }
       let target = key(term.term)
+      targets.append(target)
       if target.count >= 5 {
         targetMap[target] = idx
       }
@@ -301,7 +304,9 @@ enum Words {
               continue
             }
           } else if canProperBase {
-            if let idx = indices.last(where: { terms[$0].term.first?.isUppercase == true }) {
+            if let idx = indices.last(where: {
+              targets[$0] != k && terms[$0].term.first?.isUppercase == true
+            }) {
               best = 2
               match = terms[idx]
               end = j + 1

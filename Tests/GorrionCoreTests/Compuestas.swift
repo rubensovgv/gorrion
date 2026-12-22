@@ -15,5 +15,8 @@ import Testing
     "Mastering basic skills requires commitment, patience and practice. The student committed the changes.",
     "Use the cursor to select the graphics and close the window. These documents describe the database.",
   ] { #expect(Words.correct(sample, terms, fillers: false).0 == sample) }
+  #expect(
+    Words.correct("Ayer vi a Victoria en casa", [.init(term: "VICTORIA")], fillers: false).0
+      == "Ayer vi a Victoria en casa")
   #expect(Words.correct("Abre CloudCode.", terms, fillers: false).0 == "Abre Claude Code.")
 }
