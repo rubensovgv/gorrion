@@ -1,4 +1,5 @@
 import AVFoundation
+import Accelerate
 import Foundation
 
 extension LiveGorrion {
@@ -165,12 +166,79 @@ extension LiveGorrion {
   public func waveform(for id: UUID, buckets: Int) async -> [Float] {
     let file = store.audio(id)
     return await Task.detached {
-      guard buckets > 0, let x = try? Audio.read(file), !x.isEmpty else { return [] }
+      guard buckets > 0 else { return [] }
+      if file.pathExtension == "pcm", let peaks = Self.streamWaveform(file, buckets: buckets) {
+        return peaks
+      }
+      guard let x = try? Audio.read(file), !x.isEmpty else { return [] }
       return (0..<buckets).map { i in
         let a = i * x.count / buckets
         let b = max(a + 1, (i + 1) * x.count / buckets)
         return x[a..<b].reduce(Float.zero) { max($0, abs($1)) }
       }
     }.value
+  }
+  private nonisolated static func streamWaveform(_ file: URL, buckets: Int) -> [Float]? {
+    let fd = open(file.path, O_RDONLY)
+    guard fd >= 0 else { return nil }
+    defer { close(fd) }
+    var st = stat()
+    guard fstat(fd, &st) == 0 else { return nil }
+    let total = Int(st.st_size) / MemoryLayout<Float>.stride
+    guard total >= buckets else { return nil }
+    let chunkFloats = 65536
+    var buffer = [Float](repeating: 0, count: chunkFloats)
+    var peaks = [Float](repeating: 0, count: buckets)
+    var bufStart = 0
+    var bufCount = 0
+    var eof = false
+    func refill() {
+      bufStart += bufCount
+      bufCount = 0
+      let remaining = total - bufStart
+      guard remaining > 0 else {
+        eof = true
+        return
+      }
+      let wantBytes = min(chunkFloats, remaining) * MemoryLayout<Float>.stride
+      let readBytes = buffer.withUnsafeMutableBytes { raw -> Int in
+        guard let base = raw.baseAddress else { return 0 }
+        var done = 0
+        while done < wantBytes {
+          let n = Darwin.read(fd, base.advanced(by: done), wantBytes - done)
+          if n < 0 {
+            if errno == EINTR { continue }
+            return done
+          }
+          if n == 0 { break }
+          done += n
+        }
+        return done
+      }
+      bufCount = readBytes / MemoryLayout<Float>.stride
+      if bufCount == 0 { eof = true }
+    }
+    for bucket in 0..<buckets {
+      let a = bucket * total / buckets
+      let b = max(a + 1, (bucket + 1) * total / buckets)
+      var cursor = a
+      var best: Float = 0
+      while cursor < b && !eof {
+        if cursor >= bufStart + bufCount {
+          refill()
+          if eof { break }
+        }
+        let localStart = cursor - bufStart
+        let len = min(b - cursor, bufCount - localStart)
+        var m: Float = 0
+        buffer.withUnsafeBufferPointer { ptr in
+          vDSP_maxmgv(ptr.baseAddress! + localStart, 1, &m, vDSP_Length(len))
+        }
+        if m > best { best = m }
+        cursor += len
+      }
+      peaks[bucket] = best
+    }
+    return peaks
   }
 }
