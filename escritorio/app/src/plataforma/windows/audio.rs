@@ -231,9 +231,10 @@ impl Altavoz for Audio {
         }
     }
 
+    /// CRÍTICO: a cero se pierde el reparto entre canales. El silencio lo pone `silencio`.
     fn volumen(&self, uid: &str, valor: f32) -> bool {
         mando(Some(uid))
-            .and_then(|(_, v)| unsafe { v.SetMasterVolumeLevelScalar(valor.clamp(0.0, 1.0), std::ptr::null()) })
+            .and_then(|(_, v)| unsafe { v.SetMasterVolumeLevelScalar(valor.clamp(0.01, 1.0), std::ptr::null()) })
             .is_ok()
     }
 

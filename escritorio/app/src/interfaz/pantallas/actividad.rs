@@ -72,7 +72,7 @@ fn cifras(ui: &mut Ui, s: &Stats) {
     for (i, (n, rotulo)) in datos.iter().enumerate() {
         let x = r.left() + r.width() / 3.0 * i as f32;
         escribir(ui, pos2(x, r.top()), Align2::LEFT_TOP, n, letra::puntos(44.0), LUZ);
-        escribir(ui, pos2(x, r.bottom()), Align2::LEFT_BOTTOM, rotulo, letra::normal(13.0), LUZ_MEDIA);
+        escribir_corto(ui, pos2(x, r.bottom()), Align2::LEFT_BOTTOM, rotulo, letra::normal(13.0), LUZ_MEDIA, r.width() / 3.0 - 6.0);
     }
 }
 

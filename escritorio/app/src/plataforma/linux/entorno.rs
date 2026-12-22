@@ -65,6 +65,13 @@ pub fn al_terminar(f: impl FnOnce() + Send + 'static) {
     }
 }
 
+const SIMBOLICO: &str = "icons/hicolor/symbolic/apps/app.gorrion.Gorrion-symbolic.svg";
+
+pub fn hay_simbolico() -> bool {
+    let sistema = std::env::var_os("XDG_DATA_DIRS").unwrap_or_else(|| "/usr/local/share:/usr/share".into());
+    std::env::split_paths(&sistema).chain(dirs::data_dir()).any(|d| d.join(SIMBOLICO).exists())
+}
+
 /// ARQUITECTURA: GNOME solo da atajos a apps con ficha en el menú. La AppImage no instala nada, así que la pone ella y la rehace si se mueve.
 pub fn presentarse() {
     let (Some(imagen), Some(datos)) = (std::env::var_os("APPIMAGE"), dirs::data_dir()) else { return };
@@ -72,9 +79,11 @@ pub fn presentarse() {
     let ficha = include_str!("../../../../empaquetado/app.gorrion.Gorrion.desktop")
         .replace("Exec=gorrion", &format!("Exec=\"{imagen}\""));
     let icono: &[u8] = include_bytes!("../../../../empaquetado/iconos/256.png");
+    let simbolico: &[u8] = include_bytes!("../../../../empaquetado/iconos/simbolico.svg");
     for (ruta, que) in [
         ("applications/app.gorrion.Gorrion.desktop", ficha.as_bytes()),
         ("icons/hicolor/256x256/apps/app.gorrion.Gorrion.png", icono),
+        (SIMBOLICO, simbolico),
     ] {
         let ruta = datos.join(ruta);
         if std::fs::read(&ruta).is_ok_and(|x| x == que) {

@@ -253,10 +253,12 @@ impl Altavoz for Audio {
     fn volumen(&self, uid: &str, valor: f32) -> bool {
         self.con(|c| {
             let s = Self::salida(c, Some(uid))?;
-            let alto = s.cvolume.channels().iter().map(|v| v.as_u32()).max().unwrap_or(0).max(1);
+            let alto = s.cvolume.channels().iter().map(|v| v.as_u32()).max().unwrap_or(0);
             let mut volume = pa::ChannelVolume::empty();
+            // CRÍTICO: a cero se pierde el reparto entre canales y ya no hay de dónde volver a subir.
+            let valor = valor.max(0.01);
             for v in s.cvolume.channels() {
-                let equilibrio = v.as_u32() as f32 / alto as f32;
+                let equilibrio = if alto == 0 { 1.0 } else { v.as_u32() as f32 / alto as f32 };
                 volume.push(pa::Volume::from_u32_clamped((valor * equilibrio * PLENO).round() as u32));
             }
             c.hacer(Command::SetSinkVolume(pa::SetDeviceVolumeParams {
