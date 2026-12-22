@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/media/portada-es.webp" alt="Gorrión. Dictado gratis para Mac. Pía. Yo escribo."></p>
+<p align="center"><img src="docs/media/portada-es.webp" alt="Gorrión. Dictado gratis para Mac, Windows y Linux. Pía. Yo escribo."></p>
 
 <p align="center">
   <a href="https://gorrion.app">Web</a> ·
@@ -57,7 +57,7 @@ Se pueden cambiar todos. * En Linux con Wayland, cancelar es <kbd>Ctrl</kbd> <kb
 
 ## Instalar
 
-Las descargas estarán en [Releases](https://github.com/rubensovgv/gorrion/releases) con la primera versión. Mientras, puedes compilarla en unos minutos.
+Descárgala de [Releases](https://github.com/rubensovgv/gorrion/releases/latest) para Windows y Linux. En Mac la compilas tú en unos minutos.
 
 ### Mac
 
@@ -78,7 +78,7 @@ La app se firma en tu propio Mac, con un certificado que no sale de él.
 
 ### Windows
 
-Windows 10 (1903 o posterior) u 11, de 64 bits. Se instala con `Gorrion-1.0.0-x64.exe`, sin permisos de administrador.
+Windows 10 (1903 o posterior) u 11, de 64 bits. Se instala con [`Gorrion-1.0.0-x64.exe`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-x64.exe), sin permisos de administrador.
 
 El instalador no está firmado, así que Windows enseña «Windows protegió su PC». Pulsa **Más información** y **Ejecutar de todas formas**. Descárgalo solo de este repositorio.
 
@@ -90,9 +90,9 @@ De 64 bits, con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36 y sig
 
 | | |
 |---|---|
-| Debian, Ubuntu, Mint | `sudo apt install ./gorrion_1.0.0_amd64.deb` |
-| Fedora | `sudo dnf install ./gorrion-1.0.0-1.x86_64.rpm` |
-| Otras | Da permiso de ejecución a `Gorrion-1.0.0-x86_64.AppImage` y ábrela |
+| [Debian, Ubuntu, Mint](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/gorrion_1.0.0_amd64.deb) | `sudo apt install ./gorrion_1.0.0_amd64.deb` |
+| [Fedora](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/gorrion-1.0.0-1.x86_64.rpm) | `sudo dnf install ./gorrion-1.0.0-1.x86_64.rpm` |
+| Otras | Da permiso de ejecución a [`Gorrion-1.0.0-x86_64.AppImage`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-x86_64.AppImage) y ábrela |
 
 Lo que deja hacer cada escritorio:
 

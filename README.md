@@ -1,4 +1,4 @@
-<p align="center"><img src="docs/media/portada-en.webp" alt="Gorrión. Free dictation for Mac. You chirp. I type."></p>
+<p align="center"><img src="docs/media/portada-en.webp" alt="Gorrión. Free dictation for Mac, Windows and Linux. You chirp. I type."></p>
 
 <p align="center">
   <a href="https://gorrion.app">Website</a> ·
@@ -57,7 +57,7 @@ You can change all of them. * On Linux with Wayland, cancel is <kbd>Ctrl</kbd> <
 
 ## Install
 
-Downloads will be in [Releases](https://github.com/rubensovgv/gorrion/releases) with the first version. Until then you can build it in a few minutes.
+Download it from [Releases](https://github.com/rubensovgv/gorrion/releases/latest) for Windows and Linux. On Mac you build it yourself in a few minutes.
 
 ### Mac
 
@@ -78,7 +78,7 @@ The app is signed on your own Mac, with a certificate that never leaves it.
 
 ### Windows
 
-64-bit Windows 10 (1903 or later) or 11. Install it with `Gorrion-1.0.0-x64.exe`. No administrator rights needed.
+64-bit Windows 10 (1903 or later) or 11. Install it with [`Gorrion-1.0.0-x64.exe`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-x64.exe). No administrator rights needed.
 
 The installer is not signed, so Windows shows "Windows protected your PC". Click **More info**, then **Run anyway**. Only download it from this repository.
 
@@ -90,9 +90,9 @@ If the app you're typing in runs as administrator, Windows won't let Gorrión pa
 
 | | |
 |---|---|
-| Debian, Ubuntu, Mint | `sudo apt install ./gorrion_1.0.0_amd64.deb` |
-| Fedora | `sudo dnf install ./gorrion-1.0.0-1.x86_64.rpm` |
-| Others | Make `Gorrion-1.0.0-x86_64.AppImage` executable and open it |
+| [Debian, Ubuntu, Mint](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/gorrion_1.0.0_amd64.deb) | `sudo apt install ./gorrion_1.0.0_amd64.deb` |
+| [Fedora](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/gorrion-1.0.0-1.x86_64.rpm) | `sudo dnf install ./gorrion-1.0.0-1.x86_64.rpm` |
+| Others | Make [`Gorrion-1.0.0-x86_64.AppImage`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-x86_64.AppImage) executable and open it |
 
 What each desktop allows:
 
