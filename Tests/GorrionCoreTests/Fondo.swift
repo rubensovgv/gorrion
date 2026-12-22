@@ -1,0 +1,534 @@
+import Foundation
+import Synchronization
+import Testing
+
+@testable import GorrionCore
+
+private final class FakeOutput: AudioOutput {
+  struct State {
+    var output = OutputState(
+      uid: "pods", id: 108, rate: 48000, input: 114, inputRate: 24000,
+      bluetooth: true, running: true, volume: 0.375, adjustable: true, muted: false, canMute: true)
+    var old: OutputState?
+    var change: (@Sendable () -> Void)?
+    var levels = [Float]()
+    var reads = 0
+  }
+  let state = Mutex(State())
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  let blocked: DispatchSemaphore?
+  init(blocked: DispatchSemaphore? = nil) throws {
+    self.blocked = blocked
+    try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+  }
+  deinit { try? FileManager.default.removeItem(at: root) }
+  var output: OutputState { state.withLock { $0.output } }
+  var levels: [Float] { state.withLock { $0.levels } }
+  var file: Bool {
+    FileManager.default.fileExists(atPath: root.appendingPathComponent("output.json").path)
+  }
+  func read(_ uid: String?, microphone: String?) -> OutputState? {
+    blocked?.wait()
+    return state.withLock {
+      $0.reads += 1
+      return uid == nil || uid == $0.output.uid ? $0.output : $0.old.flatMap { $0.uid == uid ? $0 : nil }
+    }
+  }
+  func volume(_ value: Float, on id: UInt32) -> Bool {
+    state.withLock {
+      if id == $0.output.id {
+        guard $0.output.adjustable else { return false }
+        $0.output.volume = value
+        $0.levels.append(value)
+      } else {
+        $0.old?.volume = value
+      }
+      return true
+    }
+  }
+  func mute(_ value: Bool, on id: UInt32) -> Bool {
+    state.withLock {
+      if id == $0.output.id { $0.output.muted = value } else { $0.old?.muted = value }
+    }
+    return true
+  }
+  func observe(_ states: [OutputState]?, change: @escaping @Sendable () -> Void) {
+    state.withLock { $0.change = states == nil ? nil : change }
+  }
+  func update(_ body: (inout OutputState) -> Void) {
+    let notify = state.withLock { s in
+      body(&s.output)
+      return s.change
+    }
+    notify?()
+  }
+  func controller() -> Fondo { Fondo(root, self) { _, step in step() } }
+}
+
+private func eventually(_ condition: () -> Bool) async throws {
+  for _ in 0..<500 {
+    if condition() { return }
+    try await Task.sleep(for: .milliseconds(2))
+  }
+  #expect(condition())
+}
+
+@Test(arguments: [true, false]) func fondoLegacy(_ enabled: Bool) throws {
+  let data = Data(
+    """
+    {"duckSystemAudio":\(enabled),"userName":"Ana","historyLimit":50,"sounds":false,"language":"it"}
+    """.utf8)
+  let settings = try JSONDecoder().decode(AppSettings.self, from: Store.migrate(data))
+  #expect(settings.backgroundAudio == .lower && settings.userName == "Ana")
+  #expect(settings.historyLimit == 50 && !settings.sounds && settings.language == "it")
+}
+
+@Test func fondoBluetooth() async throws {
+  let a = try FakeOutput()
+  let f = a.controller()
+  let input = Capture(fondo: f) { _, sink in
+    #expect(abs((a.output.volume ?? -1) - 0.13125) < 0.00001)
+    #expect(a.file)
+    try sink.append(Data(count: 64))
+  }
+  try await input.start(a.root.appendingPathComponent("audio"), AppSettings()) { _ in }
+  let down = a.levels
+  #expect(down.count == 13 && down == down.sorted(by: >))
+  await input.stop()
+  await f.restored()
+  let up = Array(a.levels.dropFirst(down.count))
+  #expect(up.count == 24 && up == up.sorted())
+  #expect(a.output.volume == 0.375 && !a.file)
+}
+
+@Test func fondoAirPods() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  let id = UUID()
+  a.update { $0.running = false }
+  await f.begin(id, .lower, nil)
+  try await eventually { a.output.volume == 0.375 * 0.35 }
+  a.update {
+    $0.volume = nil
+    $0.adjustable = false
+    $0.inputRate = 48000
+  }
+  try await Task.sleep(for: .milliseconds(20))
+  a.update {
+    $0.volume = 0.2667
+    $0.adjustable = true
+  }
+  try await eventually { a.output.volume == 0.2667 * 0.35 }
+  f.end(id)
+  try await eventually { a.output.volume == 0.2667 && a.output.muted }
+  a.update {
+    $0.volume = nil
+    $0.adjustable = false
+    $0.inputRate = 24000
+  }
+  try await Task.sleep(for: .milliseconds(25))
+  a.update {
+    $0.volume = 0.375
+    $0.adjustable = true
+    $0.muted = false
+  }
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.output.muted && !a.file)
+}
+
+@Test func fondoEncadenado() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  let id = UUID()
+  await f.begin(id, .mute, nil)
+  try await eventually { a.output.muted }
+  f.end(id)
+  try await eventually { (a.output.volume ?? 0) > 0 }
+  let second = UUID()
+  await f.begin(second, .lower, nil)
+  try await eventually { a.output.volume == 0.375 * 0.35 }
+  f.end(second)
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.output.muted)
+}
+
+@Test func fondoUsuario() async throws {
+  let a = try FakeOutput()
+  let f = a.controller()
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  a.update { $0.volume = 0.7 }
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.7 && !a.file)
+}
+
+@Test func fondoCambio() async throws {
+  let a = try FakeOutput()
+  let f = a.controller()
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  a.state.withLock { $0.old = $0.output }
+  a.update { $0 = altavoz }
+  try await eventually { a.output.volume == 0.8 * 0.35 }
+  #expect(a.state.withLock { $0.old?.volume } == 0.375)
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.8)
+}
+
+@Test func fondoLimites() async throws {
+  let a = try FakeOutput()
+  let f = a.controller()
+  await f.begin(UUID(), .keep, nil)
+  #expect(a.state.withLock { $0.reads } == 0)
+  a.update { $0.muted = true }
+  await f.begin(UUID(), .mute, nil)
+  #expect(a.output.muted && a.levels.isEmpty)
+  a.update {
+    $0.muted = false
+    $0.volume = 0
+  }
+  await f.begin(UUID(), .mute, nil)
+  #expect(!a.output.muted && a.levels.isEmpty)
+  a.update {
+    $0.volume = nil
+    $0.adjustable = false
+    $0.canMute = false
+  }
+  await f.begin(UUID(), .mute, nil)
+  #expect(!a.file)
+  a.update { $0.canMute = true }
+  await f.begin(UUID(), .mute, nil)
+  #expect(a.output.muted && a.levels.isEmpty)
+  f.shutdown()
+  #expect(!a.output.muted && !a.file)
+}
+
+@Test(arguments: [true, false]) func fondoRecuperar(_ user: Bool) async throws {
+  let a = try FakeOutput()
+  await a.controller().begin(UUID(), .mute, nil)
+  #expect(a.output.muted && a.file)
+  if user {
+    a.update {
+      $0.volume = 0.8
+      $0.muted = false
+    }
+  }
+  a.controller().shutdown()
+  #expect(a.output.volume == (user ? 0.8 : 0.375))
+  #expect(!a.output.muted && !a.file)
+}
+
+@Test func fondoBloqueado() async throws {
+  let block = DispatchSemaphore(value: 0)
+  let a = try FakeOutput(blocked: block)
+  let f = a.controller()
+  let c = Capture(fondo: f) { _, sink in try sink.append(Data(count: 128)) }
+  let start = ContinuousClock.now
+  let url = a.root.appendingPathComponent("audio")
+  try await c.start(url, AppSettings()) { _ in }
+  await c.stop()
+  #expect(start.duration(to: .now) < .milliseconds(350))
+  #expect(try Data(contentsOf: url).count == 128)
+  for _ in 0..<100 { block.signal() }
+  await f.restored()
+  #expect(a.output.volume == 0.375)
+}
+
+@Test(arguments: [false, true]) func fondoCancelar(_ fail: Bool) async throws {
+  let a = try FakeOutput()
+  let f = a.controller()
+  let c = Capture(fondo: f) { _, _ in if fail { throw Store.failure } }
+  let task = Task {
+    try await c.start(a.root.appendingPathComponent("audio"), AppSettings()) { _ in }
+  }
+  try await eventually { a.output.volume == 0.375 * 0.35 }
+  task.cancel()
+  await c.stop()
+  _ = await task.result
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.file)
+}
+
+@Test @MainActor func fondoReposo() async throws {
+  let a = try FakeOutput()
+  let source = Catalog(root: Catalog.standard).folder(.whisperTurbo)
+  guard FileManager.default.fileExists(atPath: source.path) else { return }
+  let dest = Catalog(root: a.root).folder(.whisperTurbo)
+  try FileManager.default.createDirectory(
+    at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+  try FileManager.default.createSymbolicLink(at: dest, withDestinationURL: source)
+  let app = try LiveGorrion(directory: a.root)
+  app.settings.engine = .whisperTurbo
+  app.idleDelay = .milliseconds(40)
+  app.phase = .starting
+  app.preload()
+  await app.preloading?.value
+  try await Task.sleep(for: .milliseconds(70))
+  #expect(await app.pipeline.local.loaded)
+  #expect(getenv("GGML_METAL_NO_RESIDENCY").map { String(cString: $0) } == "1")
+  app.phase = .idle
+  app.activityChanged()
+  await app.idleRelease?.value
+  #expect(await !app.pipeline.local.loaded)
+}
+
+@Test func fondoSinEspera() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a) { _, _ in Issue.record("Rampa innecesaria") }
+  a.update { $0.running = false }
+  let start = ContinuousClock.now
+  await f.begin(UUID(), .lower, nil)
+  #expect(start.duration(to: .now) < .milliseconds(150))
+  try await eventually { a.output.volume == 0.375 * 0.35 }
+  f.shutdown()
+  #expect(a.output.volume == 0.375)
+}
+
+@Test func fondoRecuperarLlamada() async throws {
+  let a = try FakeOutput()
+  var f: Fondo? = a.controller()
+  await f?.begin(UUID(), .lower, nil)
+  a.update {
+    $0.inputRate = 48000
+    $0.volume = 0.2667
+  }
+  try await eventually { a.output.volume == 0.2667 * 0.35 }
+  f = nil
+  let next = a.controller()
+  try await eventually { a.output.volume == 0.2667 }
+  a.update {
+    $0.inputRate = 24000
+    $0.volume = 0.375 * 0.35
+  }
+  try await eventually { a.output.volume == 0.375 && !a.file }
+  next.shutdown()
+}
+
+@Test func fondoFalloAlAbrir() async throws {
+  let a = try FakeOutput()
+  let f = a.controller()
+  let input = Capture(fondo: f) { _, _ in Issue.record("No debería abrirse el micrófono") }
+  let url = a.root.appendingPathComponent("audio")
+  try Data([1]).write(to: url)
+  await #expect(throws: (any Error).self) {
+    try await input.start(url, AppSettings()) { _ in }
+  }
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.file)
+  #expect(try Data(contentsOf: url) == Data([1]))
+}
+
+@Test func fondoSinBluetooth() async throws {
+  let a = try FakeOutput()
+  a.update { $0.bluetooth = false }
+  let steps = Mutex([@Sendable () -> Void]())
+  let f = Fondo(a.root, a) { _, step in steps.withLock { $0.append(step) } }
+  await f.begin(UUID(), .lower, nil)
+  try await eventually { steps.withLock { !$0.isEmpty } }
+  #expect(a.levels.count == 1)
+  f.shutdown()
+  #expect(a.output.volume == 0.375 && !a.file)
+}
+
+@Test func fondoEscalones() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  try await eventually { a.output.muted }
+  a.update {
+    $0.inputRate = 48000
+    $0.volume = 4 / 15
+  }
+  try await eventually { abs((a.output.volume ?? 1) - 4 / 15 * 0.35) < 0.001 && !a.output.muted }
+  a.update { $0.volume = 1 / 15 }
+  #expect(f.factor.load(ordering: .relaxed) == 0.35)
+  f.end(id)
+  try await eventually { a.output.volume == 4 / 15 && a.output.muted }
+  a.update {
+    $0.inputRate = 24000
+    $0.volume = 0.375 * 0.35
+  }
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.output.muted && !a.file)
+  #expect(f.factor.load(ordering: .relaxed) == 1)
+}
+
+@Test func fondoSalirGrabando() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  await f.begin(UUID(), .lower, nil)
+  try await eventually { a.output.muted }
+  a.update {
+    $0.inputRate = 48000
+    $0.volume = 0.2667
+  }
+  try await eventually { a.output.volume == 0.2667 * 0.35 }
+  DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) {
+    a.update {
+      $0.inputRate = 24000
+      $0.volume = 0.375 * 0.35
+    }
+  }
+  f.shutdown()
+  #expect(a.output.volume == 0.375 && !a.output.muted && !a.file)
+}
+
+private let altavoz = OutputState(
+  uid: "speaker", id: 42, rate: 48000, input: 0, inputRate: 0, bluetooth: false, running: true,
+  volume: 0.8, adjustable: true, muted: false, canMute: true, own: false)
+
+private func enLlamada(_ a: FakeOutput, _ f: Fondo, _ id: UUID = UUID()) async throws {
+  await f.begin(id, .lower, nil)
+  try await eventually { a.output.muted }
+  a.update {
+    $0.inputRate = 48000
+    $0.volume = 0.2667
+  }
+  try await eventually { a.output.volume == 0.2667 * 0.35 }
+}
+
+@Test(arguments: [false, true]) func fondoDesconectar(_ reopen: Bool) async throws {
+  let a = try FakeOutput()
+  var f: Fondo? = Fondo(a.root, a)
+  let id = UUID()
+  try await enLlamada(a, f!, id)
+  a.update { $0 = altavoz }
+  try await eventually { a.output.volume == 0.8 * 0.35 }
+  f?.end(id)
+  await f?.restored()
+  #expect(a.output.volume == 0.8 && a.file)
+  if reopen {
+    f = nil
+    f = Fondo(a.root, a)
+    try await eventually { a.state.withLock { $0.change != nil } }
+  }
+  let notify = a.state.withLock {
+    $0.old = OutputState(
+      uid: "pods", id: 230, rate: 48000, input: 231, inputRate: 24000, bluetooth: true,
+      running: false, volume: 0.375 * 0.35, adjustable: true, muted: false, canMute: true)
+    return $0.change
+  }
+  notify?()
+  try await eventually { a.state.withLock { $0.old?.volume } == 0.375 && !a.file }
+  f?.shutdown()
+}
+
+@Test func fondoCambioEnLlamada() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  let id = UUID()
+  try await enLlamada(a, f, id)
+  a.state.withLock { $0.old = $0.output }
+  a.update { $0 = altavoz }
+  try await eventually { a.output.volume == 0.8 * 0.35 }
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.8 && a.file)
+  let notify = a.state.withLock {
+    $0.old?.inputRate = 24000
+    $0.old?.volume = 0.375 * 0.35
+    return $0.change
+  }
+  notify?()
+  try await eventually { a.state.withLock { $0.old?.volume } == 0.375 && !a.file }
+}
+
+@Test func fondoYaEnLlamada() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  a.update {
+    $0.busy = true
+    $0.inputRate = 48000
+    $0.volume = 0.2667
+  }
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  try await eventually { a.output.volume == 0.2667 * 0.35 }
+  #expect(!a.output.muted)
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.2667 && !a.file)
+}
+
+@Test func fondoHuecoAlVolver() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  let id = UUID()
+  try await enLlamada(a, f, id)
+  f.end(id)
+  try await eventually { a.output.volume == 0.2667 && a.output.muted }
+  a.update { $0.inputRate = 24000 }
+  try await Task.sleep(for: .milliseconds(30))
+  a.update {
+    $0.volume = nil
+    $0.adjustable = false
+  }
+  try await Task.sleep(for: .milliseconds(20))
+  a.update {
+    $0.volume = 0.375 * 0.35
+    $0.adjustable = true
+    $0.muted = false
+  }
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.output.muted && !a.file)
+}
+
+@Test func fondoOtroMicro() async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  a.update { $0.own = false }
+  let id = UUID()
+  await f.begin(id, .lower, "BuiltIn")
+  try await eventually { a.output.volume == 0.375 * 0.35 }
+  #expect(!a.output.muted)
+  a.update {
+    $0.volume = nil
+    $0.adjustable = false
+  }
+  try await Task.sleep(for: .milliseconds(20))
+  a.update {
+    $0.inputRate = 48000
+    $0.volume = 0.2667
+    $0.adjustable = true
+  }
+  try await eventually { a.output.volume == 0.2667 * 0.35 }
+  f.end(id)
+  let start = ContinuousClock.now
+  while a.output.volume != 0.2667, start.duration(to: .now) < .seconds(3) {
+    #expect(!a.output.muted)
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  await f.restored()
+  #expect(start.duration(to: .now) < .milliseconds(900))
+  #expect(a.output.volume == 0.2667 && a.file)
+  a.update { $0.inputRate = 24000 }
+  try await Task.sleep(for: .milliseconds(30))
+  a.update { $0.volume = 0.375 * 0.35 }
+  try await eventually { a.output.volume == 0.375 && !a.file }
+}
+
+@Test(arguments: [false, true]) func fondoSinAviso(_ chained: Bool) async throws {
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  a.update { $0.inputRate = 48000 }
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  try await eventually { a.output.volume == 0.375 * 0.35 }
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.file)
+  a.state.withLock {
+    $0.output.inputRate = 24000
+    $0.output.volume = 0.375 * 0.35
+  }
+  if chained {
+    let next = UUID()
+    await f.begin(next, .lower, nil)
+    f.end(next)
+    await f.restored()
+  }
+  try await eventually { a.output.volume == 0.375 && !a.file }
+}

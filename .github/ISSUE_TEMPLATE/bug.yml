@@ -1,0 +1,32 @@
+name: Something fails · Algo falla
+description: A bug in Gorrión · Un fallo de Gorrión
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Don't paste API keys or private dictations. · No pegues claves de API ni dictados privados.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happens, and what did you expect? · ¿Qué pasa y qué esperabas?
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How can we see it? · ¿Cómo se reproduce?
+      placeholder: "1. "
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: Mac and macOS version · Mac y versión de macOS
+      placeholder: MacBook Air M2, macOS 15.6
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Model and microphone · Modelo y micrófono
+      placeholder: Whisper Large V3 Turbo, AirPods Pro

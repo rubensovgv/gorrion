@@ -1,0 +1,14 @@
+name: An idea · Una idea
+description: Something Gorrión could do better · Algo que Gorrión podría hacer mejor
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do? · ¿Qué quieres hacer?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: How would you like it to work? · ¿Cómo te gustaría que funcionara?

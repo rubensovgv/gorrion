@@ -1,0 +1,286 @@
+import AVFoundation
+import CoreAudio
+import FluidAudio
+import Synchronization
+
+private final class Cell: Sendable { let value = Atomic<Float>(0) }
+final class Meter: AudioMeter {
+  private let cells = (0..<256).map { _ in Cell() }
+  private let index = Atomic<Int>(0)
+  let nonzero = Atomic<Double>(0)
+  let signal = Atomic<Bool>(false)
+  func push(_ level: Float) {
+    let i = index.load(ordering: .relaxed)
+    cells[i % 256].value.store(min(1, sqrt(level * 6)), ordering: .relaxed)
+    if level > 0 { nonzero.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing) }
+    if level > 0.0001 { signal.store(true, ordering: .relaxed) }
+    index.store(i + 1, ordering: .releasing)
+  }
+  func reset() {
+    nonzero.store(0, ordering: .releasing)
+    signal.store(false, ordering: .relaxed)
+    index.store(0, ordering: .releasing)
+  }
+  var level: Float { levels(count: 1).first ?? 0 }
+  func levels(count: Int) -> [Float] {
+    let end = index.load(ordering: .acquiring)
+    return (0..<max(0, count)).map {
+      let n = end - count + $0
+      return n < 0 || n < end - 256 ? 0 : cells[n % 256].value.load(ordering: .relaxed)
+    }
+  }
+}
+enum Devices {
+  static func get<T>(
+    _ id: AudioObjectID, _ selector: AudioObjectPropertySelector, _ initial: T,
+    scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
+  ) -> T {
+    var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: 0)
+    var size = UInt32(MemoryLayout<T>.size)
+    var result = initial
+    let status = withUnsafeMutablePointer(to: &result) {
+      AudioObjectGetPropertyData(id, &addr, 0, nil, &size, $0)
+    }
+    return status == noErr ? result : initial
+  }
+  static func select(_ device: String?, _ node: AVAudioInputNode) throws {
+    if let device, var id = Devices.ids.first(where: { uid($0) == device || String($0) == device }),
+      let unit = node.audioUnit
+    {
+      guard
+        AudioUnitSetProperty(
+          unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, 4) == noErr
+      else { throw Failure(t("Micrófono no disponible", "Microphone unavailable")) }
+    }
+  }
+  static func uid(_ id: AudioDeviceID) -> String? {
+    get(id, kAudioDevicePropertyDeviceUID, Optional<Unmanaged<CFString>>.none)?.takeRetainedValue()
+      as String?
+  }
+  static var inputs: [AudioDevice] {
+    ids.compactMap { id in
+      guard let uid = uid(id),
+        let name = get(id, kAudioObjectPropertyName, Optional<Unmanaged<CFString>>.none)?
+          .takeRetainedValue()
+      else { return nil }
+      return AudioDevice(id: uid, name: name as String)
+    }
+  }
+  static var ids: [AudioDeviceID] {
+    var a = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0
+    )
+    var size: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(1, &a, 0, nil, &size) == noErr else { return [] }
+    var ids = [AudioDeviceID](repeating: 0, count: Int(size) / 4)
+    guard AudioObjectGetPropertyData(1, &a, 0, nil, &size, &ids) == noErr else { return [] }
+    a.mSelector = kAudioDevicePropertyStreams
+    a.mScope = kAudioDevicePropertyScopeInput
+    return ids.filter { AudioObjectGetPropertyDataSize($0, &a, 0, nil, &size) == noErr && size > 0 }
+  }
+}
+final class RecorderSink: Sendable {
+  struct State {
+    var pending = Data()
+    var written: UInt64 = 0
+    var failures = 0
+  }
+  let state = Mutex(State())
+  let write: @Sendable (Data, UInt64) throws -> Void
+  init(write: @escaping @Sendable (Data, UInt64) throws -> Void) { self.write = write }
+  func append(_ data: Data) throws {
+    try state.withLock { v in
+      v.pending.append(data)
+      do {
+        try write(v.pending, v.written)
+        v.written += UInt64(v.pending.count)
+        v.pending.removeAll(keepingCapacity: true)
+        v.failures = 0
+      } catch {
+        v.failures += 1
+        if v.failures >= 60 || data.isEmpty { throw error }
+        if v.failures == 1 { report("buffer", error) }
+      }
+    }
+  }
+}
+actor Capture {
+  nonisolated let meter: Meter
+  nonisolated let opened = Atomic<Double>(0)
+  nonisolated let wireless = Atomic<Bool>(false)
+  nonisolated let heartbeat = Atomic<Double>(0)
+  nonisolated let stopped = Atomic<Bool>(false)
+  private let substitute: (@Sendable (String?, RecorderSink) throws -> Void)?
+  init(
+    meter: Meter = Meter(), fondo: Fondo? = nil, substitute: (@Sendable (String?, RecorderSink) throws -> Void)? = nil
+  ) {
+    self.meter = meter
+    self.fondo = fondo
+    self.substitute = substitute
+  }
+  private var sink: RecorderSink?
+  private var reconnecting = false
+  private var failure: (@MainActor @Sendable (Error) -> Void)?
+
+  private var engine = AVAudioEngine()
+  private let fondo: Fondo?
+  private let session = UUID()
+  private var handle: FileHandle?
+  private var converter = AudioConverter(sampleRate: 16000)
+  private var observer: NSObjectProtocol?
+  private var tapping = false
+  private var bluetooth = false
+
+  func prepare() {
+    let format = engine.inputNode.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else { return }
+    engine.prepare()
+  }
+  func start(
+    _ url: URL, _ settings: AppSettings, failure: @escaping @MainActor @Sendable (Error) -> Void
+  ) async throws {
+    self.failure = failure
+    let ready = fondo?.start(session, settings.backgroundAudio, settings.microphoneID)
+    do {
+      try Self.checkSpace(url.deletingLastPathComponent())
+      meter.reset()
+      try Data().write(to: url, options: .withoutOverwriting)
+      let file = try FileHandle(forWritingTo: url)
+      handle = file
+      sink = RecorderSink { data, offset in
+        try file.seek(toOffset: offset)
+        try file.write(contentsOf: data)
+      }
+      if let ready { for await _ in ready {} }
+      try Task.checkCancellation()
+      try await reconnect(settings.microphoneID)
+      try Task.checkCancellation()
+    } catch {
+      fondo?.end(session)
+      throw error
+    }
+  }
+  static func checkSpace(_ url: URL) throws {
+    if let bytes = try url.resourceValues(forKeys: [.volumeAvailableCapacityKey])
+      .volumeAvailableCapacity, bytes < 16 * 1024 * 1024
+    {
+      throw Failure(t("Queda poco espacio", "Low disk space"))
+    }
+  }
+  func reconnect(_ device: String?) async throws {
+    guard !reconnecting, !stopped.load(ordering: .relaxed) else { return }
+    reconnecting = true
+    defer { reconnecting = false }
+    var i = 0
+    while !Task.isCancelled {
+      if stopped.load(ordering: .relaxed) { return }
+      detach()
+      engine = AVAudioEngine()
+      do {
+        try connect(i < 2 ? device : nil)
+        opened.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+        return
+      } catch {
+        i = (i + 1) % 4
+        try await Task.sleep(for: .milliseconds(500))
+      }
+    }
+  }
+  func connect(_ device: String?) throws {
+    guard let sink else { return }
+    if let substitute {
+      try substitute(device, sink)
+      return
+    }
+    let node = engine.inputNode
+    try Devices.select(device, node)
+    var actual = AudioDeviceID(0)
+    var size = UInt32(4)
+    if let unit = node.audioUnit,
+      AudioUnitGetProperty(
+        unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &actual, &size)
+        == noErr
+    {
+      let transport = Devices.get(actual, kAudioDevicePropertyTransportType, UInt32(0))
+      bluetooth = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+        .contains(transport)
+      wireless.store(bluetooth, ordering: .relaxed)
+    }
+    let format = node.outputFormat(forBus: 0)
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      throw Failure(t("Sin micrófono", "No microphone"))
+    }
+    let meter = meter
+    let converter = converter
+    let failed = failure
+    let block: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
+      guard let self, !self.stopped.load(ordering: .relaxed) else { return }
+      let x: [Float]
+      do { x = try converter.resampleBuffer(buffer) } catch {
+        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
+          report("convert", error)
+          return
+        }
+        let rate = buffer.format.sampleRate / 16000
+        x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
+      }
+      guard !x.isEmpty else { return }
+      do { try x.withUnsafeBytes { try sink.append(Data($0)) } } catch {
+        Task { @MainActor in failed?(error) }
+        return
+      }
+      self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+      meter.push(sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(x.count)))
+    }
+    node.installTap(onBus: 0, bufferSize: 1024, format: format, block: block)
+    tapping = true
+    try engine.start()
+    observer = NotificationCenter.default.addObserver(
+      forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
+    ) { [weak self] _ in
+      Task { await self?.changed(device) }
+    }
+  }
+  func changed(_ device: String?) async {
+    do { try await reconnect(device) } catch { await failure?(error) }
+  }
+  func detach() {
+    if let observer {
+      NotificationCenter.default.removeObserver(observer)
+      self.observer = nil
+    }
+    engine.stop()
+    if tapping {
+      engine.inputNode.removeTap(onBus: 0)
+      tapping = false
+      engine = AVAudioEngine()
+    }
+  }
+  func awaitFailure(_ error: Error) {
+    let callback = failure
+    Task { @MainActor in callback?(error) }
+  }
+  func stop() {
+    stopped.store(true, ordering: .relaxed)
+    fondo?.end(session)
+    if bluetooth && tapping {
+      engine.inputNode.removeTap(onBus: 0)
+      tapping = false
+      Task {
+        try? await Task.sleep(for: .milliseconds(350))
+        detach()
+      }
+    } else {
+      detach()
+    }
+    do {
+      try sink?.append(Data())
+      try handle?.synchronize()
+    } catch {
+      report("flush", error)
+      awaitFailure(error)
+    }
+    do { try handle?.close() } catch { report("recording", error) }
+    handle = nil
+  }
+}
