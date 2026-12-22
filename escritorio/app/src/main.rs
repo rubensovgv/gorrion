@@ -37,6 +37,9 @@ fn main() {
         return;
     }
     let raiz = p.raiz();
+    if p.hay("--salir") {
+        exit(i32::from(raiz.exists() && !unica::salir(&raiz)));
+    }
     if let Some(a) = p.accion() {
         exit(cli::hacer(&p, a, sistema(&raiz).plataforma.llavero));
     }
@@ -75,6 +78,7 @@ fn abrir(p: &Pedido, raiz: &Path) -> Result<(), String> {
         let _ = fin.set(b.create_proxy());
         b
     };
+    entorno::presentarse();
     let s = sistema(raiz);
     let sonidos = Arc::new(Parlante::nuevo(s.plataforma.altavoz.clone()));
     let correo = bucle.create_proxy();
@@ -103,8 +107,11 @@ fn abrir(p: &Pedido, raiz: &Path) -> Result<(), String> {
     let bandeja = Bandeja::abrir(
         modelo.clone(),
         Arc::new(move |q| match (q, &cierra) {
-            (Peticion::Fin, Some(g)) => g.cerrar(),
-            _ => drop(correo.send_event(Suceso::Pide(q))),
+            (Peticion::Fin, Some(g)) => {
+                g.cerrar();
+                drop(correo.send_event(Suceso::Pide(Peticion::Salir)));
+            }
+            (q, _) => drop(correo.send_event(Suceso::Pide(q))),
         }),
     );
     s.propio.con_bandeja(bandeja.is_some());

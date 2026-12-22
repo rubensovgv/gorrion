@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>app.gorrion.Gorrion</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>LicenseRef-PolyForm-Noncommercial-1.0.0</project_license>
+  <name>Gorrión</name>
+  <summary>Speak and it types in any app</summary>
+  <summary xml:lang="es">Habla y escribe en cualquier app</summary>
+  <description>
+    <p>Dictation that runs on your computer. No account and no subscription.</p>
+    <p xml:lang="es">Dictado que funciona en tu equipo. Sin cuenta ni suscripción.</p>
+  </description>
+  <launchable type="desktop-id">app.gorrion.Gorrion.desktop</launchable>
+  <url type="homepage">https://gorrion.app</url>
+  <url type="bugtracker">https://github.com/rubensovgv/gorrion/issues</url>
+  <developer id="app.gorrion"><name>SOV VENTURES</name></developer>
+  <content_rating type="oars-1.1"/>
+  <releases><release version="1.0.0" date="2026-12-22"/></releases>
+</component>

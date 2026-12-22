@@ -27,6 +27,7 @@ pub struct Saludo {
     pub lista: bool,
     pub nombre: String,
     pub pico: f64,
+    pub espera: Option<f64>,
 }
 
 pub struct Ensayo {
@@ -82,10 +83,21 @@ fn canto(s: f64, desde: f64, veces: f64, cada: f64) -> usize {
     if !(0.2..=0.75).contains(&f) { 1 } else { 2 }
 }
 
+/// ARQUITECTURA: el pájaro espera a que miren la ventana, pero hay escritorios que la abren sin foco y no puede quedarse en negro.
+const ESPERA: f64 = 1.0;
+
 pub fn pintar(ui: &mut Ui, r: Rect, m: &dyn Modelo, v: &mut Vista) {
     let ahora = ui.input(|i| i.time);
     let e = m.estado();
     let Some(mut g) = v.saludo.clone() else { return };
+    if v.ensayo.is_none() && g.inicio.is_none() {
+        let falta = *g.espera.get_or_insert(ahora) + ESPERA - ahora;
+        if falta <= 0.0 {
+            g.inicio = Some(ahora);
+        } else {
+            ui.ctx().request_repaint_after_secs(falta as f32);
+        }
+    }
     let ensayo = v.ensayo.as_ref().map(|x| (x.instante, x.salida, x.nombre.clone()));
     let quieta = quieto();
     let (s, x) = match (&ensayo, g.inicio) {

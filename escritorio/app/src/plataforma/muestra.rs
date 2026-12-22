@@ -123,5 +123,6 @@ pub mod entorno {
     }
     pub fn consola() {}
     pub fn soltar_memoria() {}
+    pub fn presentarse() {}
     pub fn al_terminar(_: impl FnOnce() + Send + 'static) {}
 }

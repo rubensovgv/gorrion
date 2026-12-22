@@ -35,3 +35,5 @@ pub fn consola() {
 pub fn soltar_memoria() {}
 
 pub fn al_terminar(_: impl FnOnce() + Send + 'static) {}
+
+pub fn presentarse() {}

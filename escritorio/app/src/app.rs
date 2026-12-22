@@ -495,6 +495,7 @@ impl ApplicationHandler<Suceso> for App {
                 }
                 self.abrir(bucle, None);
             }
+            Suceso::Aviso(Aviso::Salir) => self.salir(bucle),
             Suceso::Aviso(Aviso::Alternar) => self.p.modelo.ordenar(Orden::EmpezarOParar),
             Suceso::Lector(e) => {
                 let Some(v) = &mut self.ventana else { return };

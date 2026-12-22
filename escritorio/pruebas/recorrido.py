@@ -2,6 +2,7 @@ import argparse, ctypes, json, os, pathlib, re, shutil, sqlite3, subprocess, sys
 
 aqui = pathlib.Path(__file__).resolve().parent
 win = sys.platform == "win32"
+sys.stdout.reconfigure(encoding="utf-8")
 INTERRUPTOR = 533
 FRASE = "what you can do for your country"
 
@@ -127,7 +128,7 @@ class Windows:
 
     def foto(self, ruta):
         subprocess.run(["powershell", "-NoProfile", "-Command", f"""Add-Type -A System.Windows.Forms,System.Drawing
-Add-Type -N U -Names W -M '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [W.U]::SetProcessDPIAware() | Out-Null
+Add-Type -Name U -Namespace W -MemberDefinition '[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();'; [W.U]::SetProcessDPIAware() | Out-Null
 $r=[Windows.Forms.SystemInformation]::VirtualScreen; $b=New-Object Drawing.Bitmap $r.Width,$r.Height
 [Drawing.Graphics]::FromImage($b).CopyFromScreen($r.Location,[Drawing.Point]::Empty,$r.Size); $b.Save('{ruta}')"""])
 
@@ -195,7 +196,8 @@ ajustes = lambda: leer("settings") or {}
 
 
 def pulsa(x, y):
-    v = s.ventana(); e = v[3] / 1060
+    v = s.ventana(); e = min(1, v[3] / 940, v[4] / 640)
+    if x > 700: x += v[3] / e - 1060
     s.pulsa(int(v[1] + x * e), int(v[2] + y * e)); time.sleep(0.35)
 
 
@@ -218,8 +220,8 @@ def ventana():
     t = time.time(); app = abrir()
     bien("abre su ventana", espera(s.ventana, 20))
     medidas["abrir_s"] = round(time.time() - t, 2)
-    time.sleep(5.2); s.foto(salida / "01-bienvenida.png")
-    s.escribe("Ana"); time.sleep(0.3); s.toca(s.INTRO)
+    time.sleep(6.2); s.foto(salida / "01-bienvenida.png")
+    s.enfoca(s.ventana()); s.escribe("Ana"); time.sleep(0.3); s.toca(s.INTRO)
     bien("la bienvenida guarda el nombre", espera(lambda: ajustes().get("userName") == "Ana" and ajustes()["welcomed"], 5), ajustes())
     time.sleep(4.8); s.foto(salida / "02-actividad.png")
     pagina(3)
@@ -272,7 +274,7 @@ def dictado():
     time.sleep(0.5); s.foto(salida / "06-cancelado.png")
     i = s.isla()
     if i: s.pulsa(i[1] + i[3] - 14 - 4 - 28 - 35, i[2] + i[4] // 2 - 2)
-    bien("la isla lo recupera sin quitar el foco", espera(lambda: historial()[0]["status"] == "done", 15) and nota.stem in s.delante(), historial()[:1])
+    bien("la isla lo recupera sin quitar el foco", espera(lambda: historial() and historial()[0]["status"] == "done", 15) and nota.stem in s.delante(), historial()[:1])
     s.aparta(); time.sleep(2)
 
     antes = len(historial())
@@ -300,6 +302,11 @@ def dictado():
     antes = len(historial()); subprocess.run([a.app, "--data-dir", str(datos), "--alternar"], timeout=10)
     bien("--alternar dicta desde fuera", espera(lambda: len(historial()) > antes and historial()[0]["text"], 20), historial()[:1])
     abrir().wait(10); time.sleep(3.2); pagina(1); s.foto(salida / "07-historial.png")
+    antes = len(historial()); subprocess.run([a.app, "--data-dir", str(datos), "--alternar"], timeout=10); time.sleep(0.6); s.habla(a.voz); time.sleep(4)
+    r = subprocess.run([a.app, "--data-dir", str(datos), "--salir"], timeout=20)
+    bien("--salir espera a que termine", r.returncode == 0 and espera(lambda: app.poll() is not None, 2), (r.returncode, app.poll()))
+    time.sleep(3); app = abrir("--oculta")
+    bien("cerrar a media frase no pierde el audio", espera(lambda: len(historial()) > antes and historial()[0]["text"], 25), historial()[:1])
 
 
 {"ventana": ventana, "dictado": dictado}[a.parte]()

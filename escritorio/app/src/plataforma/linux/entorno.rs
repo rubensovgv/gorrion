@@ -64,3 +64,25 @@ pub fn al_terminar(f: impl FnOnce() + Send + 'static) {
         });
     }
 }
+
+/// ARQUITECTURA: GNOME solo da atajos a apps con ficha en el menú. La AppImage no instala nada, así que la pone ella y la rehace si se mueve.
+pub fn presentarse() {
+    let (Some(imagen), Some(datos)) = (std::env::var_os("APPIMAGE"), dirs::data_dir()) else { return };
+    let imagen = imagen.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"").replace('%', "%%");
+    let ficha = include_str!("../../../../empaquetado/app.gorrion.Gorrion.desktop")
+        .replace("Exec=gorrion", &format!("Exec=\"{imagen}\""));
+    let icono: &[u8] = include_bytes!("../../../../empaquetado/iconos/256.png");
+    for (ruta, que) in [
+        ("applications/app.gorrion.Gorrion.desktop", ficha.as_bytes()),
+        ("icons/hicolor/256x256/apps/app.gorrion.Gorrion.png", icono),
+    ] {
+        let ruta = datos.join(ruta);
+        if std::fs::read(&ruta).is_ok_and(|x| x == que) {
+            continue;
+        }
+        if let Some(c) = ruta.parent() {
+            let _ = std::fs::create_dir_all(c);
+        }
+        let _ = std::fs::write(ruta, que);
+    }
+}

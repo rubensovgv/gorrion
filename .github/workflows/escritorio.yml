@@ -1,7 +1,7 @@
 name: Windows y Linux
 on:
   push:
-    paths: ["escritorio/**", ".github/workflows/escritorio.yml"]
+    paths: ["Sources/Gorrion/Resources/**", "escritorio/**", ".github/workflows/escritorio.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -29,7 +29,7 @@ jobs:
         if: matrix.sistema == 'linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends pulseaudio pulseaudio-utils xvfb xdotool x11-utils x11-xkb-utils openbox xterm gedit imagemagick dbus dbus-x11 picom libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1
+          sudo apt-get install -yq --no-install-recommends pulseaudio pulseaudio-utils xvfb xdotool x11-utils x11-xkb-utils openbox xterm gedit imagemagick dbus dbus-x11 picom libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1 rpm squashfs-tools
       - uses: actions/cache@v4
         with:
           path: escritorio/target/motor
@@ -65,13 +65,31 @@ jobs:
         if: matrix.sistema == 'windows'
         shell: pwsh
         run: ./pruebas/micro-virtual.ps1
-      - name: Recorrido
+      - name: Instaladores
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then bash empaquetado/linux.sh; else pwsh empaquetado/windows.ps1; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instaladores-${{ matrix.sistema }}
+          path: escritorio/target/instaladores
+      - name: Instalar
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get install -yq --no-install-recommends ./target/instaladores/*.deb
+            echo "APP=/usr/bin/gorrion" >> "$GITHUB_ENV"
+          else
+            MSYS_NO_PATHCONV=1 "$(ls target/instaladores/*.exe)" /VERYSILENT /SUPPRESSMSGBOXES /LOG=instalar.log || { cat instalar.log; exit 1; }
+            echo "APP=$(cygpath -m "$LOCALAPPDATA")/Programs/Gorrion/gorrion.exe" >> "$GITHUB_ENV"
+          fi
+      - name: Recorrido con la app instalada
         run: |
           mkdir -p target/recorrido
+          voz=target/motor/voz.wav; modelo=target/modelos/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+          unset GORRION_MOTOR LD_LIBRARY_PATH
+          if [[ "$RUNNER_OS" == Windows ]]; then PATH="$(tr : '\n' <<< "$PATH" | grep -v target/motor | paste -sd:)"; fi
           recorre() {
             [[ "$RUNNER_OS" == Linux ]] && . pruebas/x11.sh
-            python pruebas/recorrido.py target/recorrido/$1 --parte $1 ${2:-} --app "$(ls target/release/gorrion{,.exe} 2>/dev/null | head -1)" \
-              --modelo target/modelos/ggml-parakeet-tdt-0.6b-v3-q8_0.bin --voz target/motor/voz.wav 2>&1 | tee target/recorrido/$1.txt
+            python pruebas/recorrido.py target/recorrido/$1 --parte $1 ${2:-} --app "$APP" --modelo $modelo --voz $voz 2>&1 | tee target/recorrido/$1.txt
             return ${PIPESTATUS[0]}
           }
           set +e -o pipefail
@@ -83,6 +101,16 @@ jobs:
             recorre ventana --bajar; x=$?; recorre dictado; y=$?
           fi
           exit $((x + y))
+      - name: Desinstalar
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            sudo apt-get remove -yq gorrion; [[ ! -e /usr/bin/gorrion && ! -e /usr/lib/gorrion ]]
+          else
+            d="$(cygpath -u "$LOCALAPPDATA")/Programs/Gorrion"
+            MSYS_NO_PATHCONV=1 "$d/unins000.exe" /VERYSILENT /SUPPRESSMSGBOXES
+            for _ in $(seq 30); do [[ -e "$d/gorrion.exe" ]] || break; sleep 1; done
+            ls "$d" 2>/dev/null; [[ ! -e "$d/gorrion.exe" ]]
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:

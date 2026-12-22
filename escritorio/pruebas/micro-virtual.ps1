@@ -8,3 +8,10 @@ Set-Service AudioSrv -StartupType Automatic
 & (Join-Path $obra 'setup_sound.ps1')
 Start-Sleep 3
 Get-PnpDevice -Class AudioEndpoint -PresentOnly | Format-Table Status, FriendlyName | Out-String | Write-Host
+foreach ($r in 'HKLM:', 'HKCU:') {
+  foreach ($c in 'microphone', 'microphone/NonPackaged') {
+    $k = "$r/SOFTWARE/Microsoft/Windows/CurrentVersion/CapabilityAccessManager/ConsentStore/$c"
+    New-Item $k -Force | Out-Null
+    Set-ItemProperty $k Value Allow
+  }
+}

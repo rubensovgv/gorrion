@@ -4,6 +4,7 @@ use std::{fs::File, path::Path};
 pub enum Aviso {
     Abrir(Option<String>),
     Alternar,
+    Salir,
 }
 
 /// ARQUITECTURA: el cerrojo protege los datos, así que va con su carpeta. Quien no lo consigue avisa a la que ya está abierta y termina.
@@ -19,6 +20,20 @@ pub fn conseguir(raiz: &Path) -> std::io::Result<Option<Unica>> {
         Err(std::fs::TryLockError::WouldBlock) => Ok(None),
         Err(std::fs::TryLockError::Error(e)) => Err(e),
     }
+}
+
+/// CRÍTICO: el instalador no toca los archivos hasta que la app abierta ha guardado el audio y ha terminado.
+pub fn salir(raiz: &Path) -> bool {
+    for i in 0..150 {
+        match conseguir(raiz) {
+            Ok(Some(_)) => return true,
+            Ok(None) if i % 25 == 0 => drop(avisar(raiz, &Aviso::Salir)),
+            Ok(None) => {}
+            Err(_) => return false,
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    false
 }
 
 fn clave(raiz: &Path) -> String {
@@ -48,6 +63,7 @@ mod sistema {
         let texto = match a {
             Aviso::Abrir(ficha) => format!("abrir {}", ficha.as_deref().unwrap_or("")),
             Aviso::Alternar => "alternar".into(),
+            Aviso::Salir => "salir".into(),
         };
         UnixStream::connect(ruta(raiz)).and_then(|mut s| s.write_all(texto.as_bytes())).is_ok()
     }
@@ -66,6 +82,7 @@ mod sistema {
                 match texto.split_once(' ') {
                     Some(("abrir", ficha)) => f(Aviso::Abrir(Some(ficha.to_string()).filter(|s| !s.is_empty()))),
                     None if texto == "alternar" => f(Aviso::Alternar),
+                    None if texto == "salir" => f(Aviso::Salir),
                     _ => {}
                 }
             }
@@ -91,7 +108,11 @@ mod sistema {
     }
 
     pub fn avisar(raiz: &Path, a: &Aviso) -> bool {
-        let que = if *a == Aviso::Alternar { "alternar" } else { "abrir" };
+        let que = match a {
+            Aviso::Abrir(_) => "abrir",
+            Aviso::Alternar => "alternar",
+            Aviso::Salir => "salir",
+        };
         let Some(s) = suceso(raiz, que) else { return false };
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -100,14 +121,15 @@ mod sistema {
     }
 
     pub fn escuchar(raiz: &Path, f: impl Fn(Aviso) + Send + 'static) {
-        let (Some(a), Some(b)) = (suceso(raiz, "abrir"), suceso(raiz, "alternar")) else { return };
-        let dos = [a.0 as isize, b.0 as isize];
+        let (Some(a), Some(b), Some(c)) = (suceso(raiz, "abrir"), suceso(raiz, "alternar"), suceso(raiz, "salir")) else { return };
+        let todos = [a, b, c].map(|h| h.0 as isize);
         let _ = std::thread::Builder::new().name("unica".into()).spawn(move || {
-            let dos = dos.map(|h| HANDLE(h as *mut _));
+            let todos = todos.map(|h| HANDLE(h as *mut _));
             loop {
-                match unsafe { WaitForMultipleObjects(&dos, false, INFINITE) }.0.wrapping_sub(WAIT_OBJECT_0.0) {
+                match unsafe { WaitForMultipleObjects(&todos, false, INFINITE) }.0.wrapping_sub(WAIT_OBJECT_0.0) {
                     0 => f(Aviso::Abrir(None)),
                     1 => f(Aviso::Alternar),
+                    2 => f(Aviso::Salir),
                     _ => return,
                 }
             }
