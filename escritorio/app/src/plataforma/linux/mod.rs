@@ -11,7 +11,7 @@ use equis::Equis;
 use gorrion_nucleo::{
     contrato::*,
     fallo::Res,
-    plataforma::{Entrega, Plataforma, Pulsar, Sesion, Teclado},
+    plataforma::{Avisar, Entrega, Plataforma, Pulsar, Sesion, Teclado},
 };
 use portal::Portal;
 use std::{
@@ -103,6 +103,12 @@ impl Teclado for Linux {
 
     fn rotulos(&self) -> BTreeMap<ShortcutAction, String> {
         self.portal_atajos().map(|p| p.rotulos()).unwrap_or_default()
+    }
+
+    fn al_rotular(&self, f: Avisar) {
+        if let Some(p) = self.portal_atajos() {
+            p.al_rotular(f);
+        }
     }
 
     fn abrir_ajustes(&self) {

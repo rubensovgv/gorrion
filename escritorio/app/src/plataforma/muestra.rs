@@ -62,6 +62,9 @@ impl Entrega for Muestra {
 }
 
 impl Llavero for Muestra {
+    fn hay(&self, _: APIProvider) -> bool {
+        false
+    }
     fn leer(&self, _: APIProvider) -> Option<String> {
         None
     }

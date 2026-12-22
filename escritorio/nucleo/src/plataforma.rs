@@ -52,6 +52,8 @@ pub trait Teclado: Send + Sync {
     fn rotulos(&self) -> BTreeMap<ShortcutAction, String> {
         BTreeMap::new()
     }
+    /// ARQUITECTURA: el escritorio puede cambiar los atajos por su cuenta y tarda en contestar.
+    fn al_rotular(&self, _: Avisar) {}
     fn abrir_ajustes(&self) {}
 }
 
@@ -68,6 +70,8 @@ pub trait Entrega: Send + Sync {
 
 pub trait Llavero: Send + Sync {
     fn leer(&self, provider: APIProvider) -> Option<String>;
+    /// ARQUITECTURA: dice si hay clave sin leerla ni pedir que se abra el almacén.
+    fn hay(&self, provider: APIProvider) -> bool;
     fn guardar(&self, provider: APIProvider, clave: Option<&str>) -> Res<()>;
 }
 

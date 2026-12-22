@@ -109,6 +109,7 @@ pub struct Motor {
     cuota: Arc<Mutex<HashMap<EngineID, Instant>>>,
 }
 
+const VOZ_ESCASA: f64 = 0.35;
 const ESPERADAS: &str = "si no vale ok okay gracias deacuerdo claro bien perfecto correcto listo hola adios porfavor denada yes yeah nope thanks thankyou sure fine great please hello bye";
 
 impl Motor {
@@ -360,6 +361,16 @@ impl Motor {
                     only_fillers = true;
                     break;
                 }
+                if attempt == 0
+                    && engine != EngineID::ParakeetV3
+                    && voice > 0.0
+                    && voice < VOZ_ESCASA
+                    && !text.is_empty()
+                    && !terms.is_empty()
+                    && self.eco(x, engine, options, terms, &text, limites, corte)?
+                {
+                    return Ok(Parte::nueva("", id, false));
+                }
                 let loops = voz::en_bucle(&text, seconds);
                 if !uncertain && !voz::dudoso(&text, voice) && !loops {
                     let k = clave(&text);
@@ -381,6 +392,22 @@ impl Motor {
             return Ok(Parte::nueva("", id, false));
         }
         Ok(Parte { failure, ..Parte::nueva(voz::colapsar(&best.text), best.id, true) })
+    }
+
+    /// ARQUITECTURA: con un clic o un soplido, Whisper repite el diccionario que recibe como pista.
+    /// Si sin esa pista dice otra cosa, no había voz. El audio se queda en Historial.
+    #[allow(clippy::too_many_arguments)]
+    fn eco(
+        &self, x: &[f32], engine: EngineID, options: &AppSettings, terms: &[DictionaryTerm], text: &str,
+        limites: &Limites, corte: &Corte,
+    ) -> Res<bool> {
+        let otra = match self.pedir(x, engine, options, &[], limites, corte) {
+            Ok(s) | Err(Fallo::Dudoso(s)) => s,
+            Err(Fallo::Cortado) => return Err(Fallo::Cortado),
+            Err(_) => return Ok(false),
+        };
+        let igual = |s: &str| clave(&corregir(&voz::limpiar(s, false), terms, options.remove_fillers).0);
+        Ok(igual(&otra) != igual(text))
     }
 
     #[allow(clippy::too_many_arguments)]

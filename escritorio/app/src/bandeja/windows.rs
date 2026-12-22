@@ -253,6 +253,8 @@ impl Bandeja {
     }
 
     pub fn cerrar(&self) {
-        self.mandar(FUERA, 0, 0);
+        unsafe {
+            SendMessageTimeoutW(HWND(self.0 as *mut _), FUERA, WPARAM(0), LPARAM(0), SMTO_ABORTIFHUNG, 500, None);
+        }
     }
 }

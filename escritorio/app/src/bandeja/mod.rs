@@ -68,7 +68,12 @@ fn grabando(e: &Estado) -> bool {
 }
 
 pub fn menu(e: &Estado) -> Vec<Linea> {
-    let atajo = |a| e.shortcuts.get(&a).map(|s| formato::teclas(s).join("+")).unwrap_or_default();
+    let atajo = |a| {
+        if e.capabilities.shortcuts_by_desktop {
+            return e.shortcut_labels.get(&a).cloned().unwrap_or_default();
+        }
+        e.shortcuts.get(&a).map(|s| formato::teclas(s).join("+")).unwrap_or_default()
+    };
     let con_atajo = |texto: &str, a, activo, accion| Linea::Boton {
         texto: texto.into(),
         atajo: atajo(a),

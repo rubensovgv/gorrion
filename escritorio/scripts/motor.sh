@@ -3,7 +3,7 @@ set -euo pipefail
 raiz="$(cd "$(dirname "$0")/.." && pwd)"
 destino="${GORRION_MOTOR:-$raiz/target/motor}"
 pin=96ec4d9823e9d0211944172da35f9f29134af990
-receta="$pin-3"
+receta="$pin-4"
 hilos="${HILOS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 [[ -f "$destino/$receta.ok" ]] && exit 0
 obra="${GORRION_OBRA:-$destino-obra}"
@@ -21,6 +21,7 @@ cmake -S "$obra/whisper" -B "$obra/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_BUILD_WITH_INSTALL_RPATH=ON -DCMAKE_INSTALL_RPATH="${GORRION_RPATH:-\$ORIGIN}" ${GORRION_CMAKE:-}
 cmake --build "$obra/build" --config Release -j "$hilos"
 cp "$obra/whisper/samples/jfk.wav" "$destino/voz.wav"
+cp "$obra/whisper/LICENSE" "$destino/LICENSE-whisper.txt"
 cp "$obra"/whisper/include/*.h "$obra"/whisper/ggml/include/*.h "$destino/include/"
 if [[ "${OS:-}" == Windows_NT ]]; then
   find "$obra/build" -path '*Release*' \( -name '*.dll' -o -name '*.lib' \) -exec cp {} "$destino/lib/" \;

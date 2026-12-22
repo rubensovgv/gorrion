@@ -72,6 +72,7 @@ mod sistema {
         let ruta = ruta(raiz);
         let _ = std::fs::remove_file(&ruta);
         let Ok(oye) = UnixListener::bind(&ruta) else { return };
+        let _ = std::fs::set_permissions(&ruta, std::os::unix::fs::PermissionsExt::from_mode(0o600));
         let _ = std::thread::Builder::new().name("unica".into()).spawn(move || {
             for s in oye.incoming().flatten() {
                 let _ = s.set_read_timeout(Some(Duration::from_secs(1)));
@@ -96,15 +97,19 @@ mod sistema {
     use std::path::Path;
     use windows::{
         Win32::{
-            Foundation::{HANDLE, WAIT_OBJECT_0},
-            System::Threading::{CreateEventW, INFINITE, SetEvent, WaitForMultipleObjects},
+            Foundation::{CloseHandle, HANDLE, WAIT_OBJECT_0},
+            System::Threading::{CreateEventW, EVENT_MODIFY_STATE, INFINITE, OpenEventW, SetEvent, WaitForMultipleObjects},
             UI::WindowsAndMessaging::{ASFW_ANY, AllowSetForegroundWindow},
         },
         core::HSTRING,
     };
 
+    fn nombre(raiz: &Path, que: &str) -> HSTRING {
+        HSTRING::from(format!("Local\\{}-{que}", clave(raiz)))
+    }
+
     fn suceso(raiz: &Path, que: &str) -> Option<HANDLE> {
-        unsafe { CreateEventW(None, false, false, &HSTRING::from(format!("Local\\{}-{que}", clave(raiz)))).ok() }
+        unsafe { CreateEventW(None, false, false, &nombre(raiz, que)).ok() }
     }
 
     pub fn avisar(raiz: &Path, a: &Aviso) -> bool {
@@ -113,10 +118,12 @@ mod sistema {
             Aviso::Alternar => "alternar",
             Aviso::Salir => "salir",
         };
-        let Some(s) = suceso(raiz, que) else { return false };
         unsafe {
+            let Ok(s) = OpenEventW(EVENT_MODIFY_STATE, false, &nombre(raiz, que)) else { return false };
             let _ = AllowSetForegroundWindow(ASFW_ANY);
-            SetEvent(s).is_ok()
+            let hecho = SetEvent(s).is_ok();
+            let _ = CloseHandle(s);
+            hecho
         }
     }
 

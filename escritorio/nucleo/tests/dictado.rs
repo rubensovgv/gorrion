@@ -122,6 +122,38 @@ fn cancelar_antes_del_audio() {
 }
 
 #[test]
+fn el_audio_que_llega_al_cerrar_no_se_pierde() {
+    let raiz = tempfile::tempdir().unwrap();
+    let f = Arc::new(Falsa::default());
+    let carpeta = raiz.path().to_path_buf();
+    *f.al_soltar.lock().unwrap() = Some(Box::new(move || {
+        let pcm = std::fs::read_dir(carpeta).unwrap().flatten().map(|a| a.path());
+        let pcm = pcm.filter(|a| a.extension().is_some_and(|x| x == "pcm")).last().unwrap();
+        std::fs::write(pcm, [0u8; 64000]).unwrap();
+    }));
+    let g = lista(raiz.path(), &f, dice("Hola."));
+    g.empezar_o_parar();
+    pausa(150);
+    g.cancelar();
+    assert!(cierto(3.0, || g.estado().history.first().is_some_and(|e| e.duration == 1.0 && e.has_audio)));
+    assert!(quieto(&g) && g.estado().history[0].status == EntryStatus::Cancelled);
+    assert_eq!(audios(raiz.path()), 1);
+    g.cerrar();
+}
+
+#[test]
+fn sin_microfono_no_se_queda_abriendo() {
+    let raiz = tempfile::tempdir().unwrap();
+    let f = Arc::new(Falsa::default());
+    f.sin_micro.store(true, Ordering::Relaxed);
+    let g = lista(raiz.path(), &f, dice("Hola."));
+    g.empezar_o_parar();
+    assert!(cierto(14.0, || matches!(&g.estado().notice, Some(Notice::Failed { entry: None, .. }))));
+    assert!(quieto(&g) && g.estado().history.is_empty());
+    g.cerrar();
+}
+
+#[test]
 fn micro_sin_senal() {
     let raiz = tempfile::tempdir().unwrap();
     let f = Arc::new(Falsa::default());
@@ -375,7 +407,9 @@ fn atajos_repetidos_y_diccionario() {
 fn claves_solo_cuando_hacen_falta() {
     let raiz = tempfile::tempdir().unwrap();
     let f = Arc::new(Falsa::default());
+    f.claves.lock().unwrap().insert(APIProvider::Mistral, "guardada".into());
     let g = lista(raiz.path(), &f, dice(""));
+    assert!(cierto(1.0, || g.estado().api_keys[&APIProvider::Mistral] == APIKeyState::Unverified));
     pausa(100);
     assert_eq!(f.lecturas.load(Ordering::Relaxed), 0);
     g.cargar_claves();

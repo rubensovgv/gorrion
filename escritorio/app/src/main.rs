@@ -62,7 +62,13 @@ fn abrir(p: &Pedido, raiz: &Path) -> Result<(), String> {
     if cerrojo.is_none() && !demo {
         let ficha = std::env::var("XDG_ACTIVATION_TOKEN").ok().filter(|s| !s.is_empty());
         let aviso = if alternar { Aviso::Alternar } else { Aviso::Abrir(ficha) };
-        if !unica::avisar(raiz, &aviso) {
+        let avisada = (0..80).any(|i| {
+            if i > 0 {
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+            unica::avisar(raiz, &aviso)
+        });
+        if !avisada {
             return Err(t("Gorrión ya está abierta, pero no responde", "Gorrión is already open but isn't responding").into());
         }
         return Ok(());

@@ -57,6 +57,7 @@ pub struct Falsa {
     pub retraso: Mutex<Duration>,
     pub mudo: AtomicBool,
     pub sin_micro: AtomicBool,
+    pub al_soltar: Mutex<Option<Al>>,
     pub aperturas: Mutex<Vec<String>>,
     pub copias: Mutex<Vec<String>>,
     pub pegados: Mutex<Vec<(String, Instant)>>,
@@ -77,6 +78,7 @@ impl Default for Falsa {
             retraso: Mutex::default(),
             mudo: AtomicBool::new(false),
             sin_micro: AtomicBool::new(false),
+            al_soltar: Mutex::default(),
             aperturas: Mutex::default(),
             copias: Mutex::default(),
             pegados: Mutex::default(),
@@ -92,11 +94,15 @@ impl Default for Falsa {
     }
 }
 
-struct TomaFalsa(Arc<AtomicBool>);
+pub type Al = Box<dyn FnOnce() + Send>;
+struct TomaFalsa(Arc<AtomicBool>, Option<Al>);
 impl Toma for TomaFalsa {}
 impl Drop for TomaFalsa {
     fn drop(&mut self) {
         self.0.store(true, Ordering::Relaxed);
+        if let Some(f) = self.1.take() {
+            f();
+        }
     }
 }
 
@@ -110,6 +116,9 @@ impl Microfonos for Falsa {
             return Err(Fallo::general());
         }
         let fin = Arc::new(AtomicBool::new(false));
+        if let Some(f) = self.al_soltar.lock().unwrap().take() {
+            return Ok(Box::new(TomaFalsa(fin, Some(f))));
+        }
         let (parar, x, retraso, mudo) = (
             fin.clone(),
             self.audio.lock().unwrap().clone(),
@@ -126,7 +135,7 @@ impl Microfonos for Falsa {
                 recibir(&[0.0; 320]);
             }
         });
-        Ok(Box::new(TomaFalsa(fin)))
+        Ok(Box::new(TomaFalsa(fin, None)))
     }
 }
 
@@ -193,6 +202,9 @@ impl Llavero for Falsa {
     fn leer(&self, p: APIProvider) -> Option<String> {
         self.lecturas.fetch_add(1, Ordering::Relaxed);
         self.claves.lock().unwrap().get(&p).cloned()
+    }
+    fn hay(&self, p: APIProvider) -> bool {
+        self.claves.lock().unwrap().contains_key(&p)
     }
     fn guardar(&self, p: APIProvider, clave: Option<&str>) -> Res<()> {
         let mut c = self.claves.lock().unwrap();

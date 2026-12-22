@@ -5,7 +5,13 @@ use gorrion_nucleo::{
     idioma::t,
     plataforma::Llavero,
 };
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::PathBuf,
+    sync::{Mutex, mpsc::channel},
+    thread,
+    time::Duration,
+};
 use zbus::{
     blocking::{Connection, Proxy},
     zvariant::{ObjectPath, OwnedFd, OwnedObjectPath, OwnedValue, Value},
@@ -61,8 +67,15 @@ impl Boveda {
         let p = Proxy::new(&self.con, SECRETOS, aviso.as_ref(), "org.freedesktop.Secret.Prompt")?;
         let mut fin = p.receive_signal("Completed")?;
         p.call::<_, _, ()>("Prompt", &("",))?;
-        let negado = fin.next().and_then(|m| m.body().deserialize::<(bool, OwnedValue)>().ok().map(|r| r.0));
-        Ok(negado == Some(false))
+        let (tx, rx) = channel();
+        thread::spawn(move || {
+            let _ = tx.send(fin.next().and_then(|m| m.body().deserialize::<(bool, OwnedValue)>().ok().map(|r| r.0)));
+        });
+        let negado = rx.recv_timeout(Duration::from_secs(120));
+        if negado.is_err() {
+            let _: zbus::Result<()> = p.call("Dismiss", &());
+        }
+        Ok(negado == Ok(Some(false)))
     }
 
     fn buscar(&self, p: APIProvider) -> zbus::Result<Option<OwnedObjectPath>> {
@@ -75,6 +88,12 @@ impl Boveda {
             Some(r) if self.abrir_cerrojo(&r)? => Ok(Some(r)),
             _ => Ok(None),
         }
+    }
+
+    fn hay(&self, p: APIProvider) -> zbus::Result<bool> {
+        let (abiertos, cerrados): (Vec<OwnedObjectPath>, Vec<OwnedObjectPath>) =
+            self.servicio()?.call("SearchItems", &(atributos(p),))?;
+        Ok(!abiertos.is_empty() || !cerrados.is_empty())
     }
 
     fn leer(&self, p: APIProvider) -> zbus::Result<Option<String>> {
@@ -122,7 +141,19 @@ impl Boveda {
     }
 }
 
+impl Drop for Boveda {
+    fn drop(&mut self) {
+        if let Ok(p) = Proxy::new(&self.con, SECRETOS, self.sesion.as_ref(), "org.freedesktop.Secret.Session") {
+            let _: zbus::Result<()> = p.call("Close", &());
+        }
+    }
+}
+
 impl Llavero for Secretos {
+    fn hay(&self, p: APIProvider) -> bool {
+        Boveda::abrir().and_then(|b| b.hay(p)).unwrap_or(false)
+    }
+
     fn leer(&self, p: APIProvider) -> Option<String> {
         Boveda::abrir()
             .and_then(|b| b.leer(p))
