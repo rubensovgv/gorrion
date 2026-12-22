@@ -12,6 +12,8 @@ Fixes, features and translations are welcome. [En español](#colabora-con-gorri�
    scripts/build-app.sh
    ```
 
+   For the Windows and Linux app, follow [docs/windows-linux.md](docs/windows-linux.md).
+
 4. Open a pull request that says what changes and why. Add a screenshot if it can be seen.
 
 For a large feature, open an issue first so we can agree on the approach.
@@ -30,7 +32,7 @@ Se agradecen arreglos, funciones nuevas y traducciones.
 
 1. Haz un fork y crea una rama.
 2. Haz el cambio. En [AGENTS.md](AGENTS.md) están las reglas del código y en [docs/mapa-funciones.md](docs/mapa-funciones.md), dónde vive cada función.
-3. Comprueba que la app compila y pasa las pruebas con los comandos de arriba.
+3. Comprueba que la app compila y pasa las pruebas con los comandos de arriba. Para la de Windows y Linux, sigue [docs/windows-linux.md](docs/windows-linux.md).
 4. Abre una pull request que explique qué cambia y por qué. Si se ve, añade una captura.
 
 Si es una función grande, abre antes un issue y acordamos cómo hacerla.

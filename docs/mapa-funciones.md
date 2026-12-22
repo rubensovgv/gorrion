@@ -28,3 +28,23 @@ Dónde vive cada función y cómo comprobarla. Los criterios `AC` están en [arq
 | Compilar, firmar e instalar | `scripts/build-app.sh` | `codesign --verify --deep --strict` | |
 
 Capturas de todas las pantallas con datos de muestra: `Gorrion --capturas <carpeta> [--ingles] [--vuelo]`.
+
+## Windows y Linux
+
+`E` = `escritorio`. `E/nucleo` es la mecánica, `E/app` la interfaz y `E/motor` el puente con whisper.cpp. Fuentes, gorriones y sonidos se leen de `Sources/Gorrion/Resources`. Las decisiones y lo que cambia en cada sistema, en [windows-linux.md](windows-linux.md).
+
+| Función | Código | Cómo comprobarla |
+|---|---|---|
+| Grabar a disco y recuperar | `E/nucleo/src/captura.rs`, `modelo.rs` | `recorrido.py --parte dictado`: mata el proceso mientras graba |
+| Motores locales y de API | `E/nucleo/src/local.rs`, `api.rs`, `transcripcion.rs` | `cargo test -p gorrion-nucleo` |
+| Descargar modelos | `E/nucleo/src/catalogo.rs`, `red.rs` | `recorrido.py --parte ventana --bajar` |
+| Diccionario, historial y métricas | `E/nucleo/src/palabras.rs`, `almacen.rs`, `totales.rs` | `cargo test -p gorrion-nucleo` |
+| Bajar y devolver el volumen | `E/nucleo/src/fondo.rs`, `E/app/src/plataforma/*/audio.rs` | `cargo test -p gorrion-nucleo --test fondo` |
+| Atajos y pegar en Windows | `E/app/src/plataforma/windows/teclado.rs`, `entrega.rs` | `recorrido.py` en Windows |
+| Atajos y pegar en Linux | `E/app/src/plataforma/linux/equis.rs`, `portal.rs`, `virtual_.rs` | `recorrido.py` en X11; a mano en GNOME, KDE y Sway |
+| Isla | `E/app/src/interfaz/isla.rs`, `isla_viva.rs`, `plataforma/*/isla.rs` | El recorrido mira que el foco no se mueva |
+| Ventana y pantallas | `E/app/src/app.rs`, `interfaz/` | `gorrion --capturas <carpeta> [--ingles]` |
+| Bandeja | `E/app/src/bandeja` | El menú trae lo mismo que en Mac |
+| Claves y arranque con el sistema | `E/app/src/plataforma/*/sesion.rs` | `secret-tool search xdg:schema app.gorrion.Gorrion` o el Administrador de credenciales |
+| Una sola copia abierta | `E/app/src/unica.rs` | `gorrion --alternar`, `gorrion --salir` |
+| Instaladores y licencias | `E/empaquetado` | El CI instala, recorre y desinstala |
