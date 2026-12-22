@@ -44,6 +44,33 @@ import Testing
     #expect(result.id == .whisperTurbo && result.text == "Texto recuperado")
   }
 }
+@Test func diccionarioNoSeDictaSolo() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+  defer { try? FileManager.default.removeItem(at: root) }
+  let catalog = Catalog(root: root)
+  try FileManager.default.createDirectory(
+    at: catalog.folder(.whisperTurbo), withIntermediateDirectories: true)
+  try Data().write(to: catalog.path(.whisperTurbo))
+  var p = Pipeline(catalog: catalog, getKey: { _ in nil })
+  let x = [Float](repeating: 0.1, count: 16000)
+  let calls = Mutex(0)
+  for (voice, plain, expected, times) in [
+    (0.19, "Gracias.", "", 2), (0.19, "", "", 2), (0.19, "zorvex", "Zorvex.", 2),
+    (0.8, "Gracias.", "Zorvex.", 1),
+  ] {
+    calls.withLock { $0 = 0 }
+    p.override = { _, _ in
+      calls.withLock {
+        $0 += 1
+        return $0 == 1 ? "Zorvex." : plain
+      }
+    }
+    let part = try await p.resolve(
+      x, voice: voice, id: .whisperTurbo, options: AppSettings(),
+      terms: [DictionaryTerm(term: "Zorvex")])
+    #expect(part.text == expected && !part.review && calls.withLock { $0 } == times)
+  }
+}
 @Test func escrituraInterrumpida() throws {
   let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
   defer { try? FileManager.default.removeItem(at: url) }
