@@ -1,0 +1,9 @@
+[package]
+name = "gorrion-motor"
+version.workspace = true
+edition.workspace = true
+license-file.workspace = true
+links = "gorrion_motor"
+
+[build-dependencies]
+cc = "1"

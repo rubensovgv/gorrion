@@ -7,3 +7,4 @@ DerivedData/
 .env*
 Vendor/build/
 dist/
+escritorio/target/
