@@ -49,6 +49,7 @@ struct Atajos {
     rotulos: BTreeMap<ShortcutAction, String>,
     pedidos: Option<Shortcuts>,
     avisar: Option<Avisar>,
+    toque: Option<(Instant, bool)>,
 }
 
 fn id(a: ShortcutAction) -> &'static str {
@@ -173,10 +174,11 @@ impl Portal {
                         continue;
                     };
                     let pulsar = {
-                        let e = yo.estado.lock().unwrap_or_else(|e| e.into_inner());
+                        let mut e = yo.estado.lock().unwrap_or_else(|e| e.into_inner());
                         if e.sesion.as_ref().is_none_or(|s| s.as_str() != sesion.as_str()) {
                             continue;
                         }
+                        e.toque = Some((Instant::now(), abajo));
                         e.pulsar.clone()
                     };
                     if let (Some(f), Some(a)) =
@@ -285,6 +287,16 @@ impl Portal {
                 .unwrap_or_default();
             yo.rotular(&dados);
         });
+    }
+
+    /// CRÍTICO: Wayland solo avisa de la tecla del atajo. Los modificadores se sueltan un instante después, y con
+    /// ellos puestos el pegado sería otra combinación.
+    pub fn teclas_pulsadas(&self) -> bool {
+        match self.estado.lock().unwrap_or_else(|e| e.into_inner()).toque {
+            Some((cuando, true)) => cuando.elapsed() < Duration::from_secs(5),
+            Some((cuando, false)) => cuando.elapsed() < Duration::from_millis(250),
+            None => false,
+        }
     }
 
     pub fn parar(&self) {

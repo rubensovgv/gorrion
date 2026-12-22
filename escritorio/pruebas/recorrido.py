@@ -298,7 +298,7 @@ def dictado():
     bien("pega la última transcripción", ultima in guardada(), nota.read_text(errors="replace"))
     if not win:
         term = datos / "term.txt"
-        x = subprocess.Popen(["xterm", "-e", "bash", "-c", f"read -r l; printf %s \"$l\" > {term}"]); espera(lambda: s.ventanas("xterm"), 8); time.sleep(0.8)
+        x = subprocess.Popen(["xterm", "-e", "bash", "-c", f"read -r l; printf %s \"$l\" > '{term}'"]); espera(lambda: s.ventanas("xterm"), 8); time.sleep(0.8)
         s.toca(s.CTRL, s.ALT, "v"); time.sleep(1.2); s.toca(s.INTRO); time.sleep(0.5); x.kill()
         bien("pega en una terminal", term.exists() and ultima in term.read_text(), term.exists() and term.read_text())
     medidas["reposo_cpu"] = cpu(app, 8)
