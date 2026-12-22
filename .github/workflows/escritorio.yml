@@ -1,0 +1,79 @@
+name: Windows y Linux
+on:
+  push:
+    paths: ["escritorio/**", ".github/workflows/escritorio.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: escritorio-${{ github.ref }}
+  cancel-in-progress: true
+defaults:
+  run:
+    shell: bash
+    working-directory: escritorio
+jobs:
+  comprobar:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { sistema: linux, maquina: ubuntu-22.04 }
+          - { sistema: windows, maquina: windows-latest }
+    name: ${{ matrix.sistema }}
+    runs-on: ${{ matrix.maquina }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+      - name: Herramientas de Linux
+        if: matrix.sistema == 'linux'
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq --no-install-recommends pulseaudio pulseaudio-utils xvfb xdotool x11-utils x11-xkb-utils openbox xterm gedit imagemagick dbus dbus-x11 picom
+      - uses: actions/cache@v4
+        with:
+          path: escritorio/target/motor
+          key: motor-${{ matrix.maquina }}-${{ hashFiles('escritorio/scripts/motor.sh') }}
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            escritorio/target/release
+            escritorio/target/debug
+          key: cargo-${{ matrix.maquina }}-${{ hashFiles('escritorio/Cargo.lock') }}
+      - uses: actions/cache@v4
+        with:
+          path: escritorio/target/modelos
+          key: modelos-1
+          enableCrossOsArchive: true
+      - name: Motor
+        run: |
+          bash scripts/motor.sh
+          raiz="$PWD/target/motor"; [[ "$OSTYPE" == msys* ]] && raiz="$(cygpath -m "$raiz")"
+          echo "GORRION_MOTOR=$raiz" >> "$GITHUB_ENV"
+          if [[ "$OSTYPE" == msys* ]]; then cygpath -w "$PWD/target/motor/lib" >> "$GITHUB_PATH"; else echo "LD_LIBRARY_PATH=$raiz/lib" >> "$GITHUB_ENV"; fi
+      - name: Modelo de prueba
+        run: |
+          m=target/modelos/ggml-parakeet-tdt-0.6b-v3-q8_0.bin; mkdir -p target/modelos
+          [[ -f $m ]] || curl -fsSL --retry 3 -o $m https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
+          ls -l target/modelos
+      - name: Pruebas del núcleo
+        run: cargo test -p gorrion-nucleo
+      - name: Compilar
+        run: cargo build --release -p gorrion --examples
+      - name: Recorrido en X11
+        if: matrix.sistema == 'linux'
+        run: bash pruebas/recorrido-x11.sh target/recorrido
+      - name: Micro virtual
+        if: matrix.sistema == 'windows'
+        shell: pwsh
+        run: ./pruebas/micro-virtual.ps1
+      - name: Recorrido en Windows
+        if: matrix.sistema == 'windows'
+        shell: pwsh
+        run: ./pruebas/recorrido.ps1 target/recorrido
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recorrido-${{ matrix.sistema }}
+          path: escritorio/target/recorrido
