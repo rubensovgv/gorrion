@@ -13,7 +13,7 @@ import ServiceManagement
   public internal(set) var retranscribing = Set<UUID>()
   public internal(set) var playingEntry: UUID?
   public internal(set) var playbackProgress = 0.0
-  public var stats: Stats { totals.stats }
+  public internal(set) var stats = Stats()
   public internal(set) var terms = [DictionaryTerm]()
   public internal(set) var models = [ModelInfo]()
   public var settings: AppSettings {
@@ -125,7 +125,7 @@ import ServiceManagement
   }
 
   let hotkeys = Hotkeys()
-  var totals = Totals()
+  @ObservationIgnored var totals = Totals() { didSet { stats = totals.stats } }
   @ObservationIgnored var running = false
   @ObservationIgnored var capturing = false
   @ObservationIgnored var downloads = [EngineID: Task<Void, Never>]()
@@ -160,6 +160,7 @@ import ServiceManagement
     terms = try db.read("terms", [DictionaryTerm]())
     shortcuts = try db.read("shortcuts", Defaults.shortcuts)
     totals = try db.read("totals", Totals())
+    stats = totals.stats
     history = try db.records().map {
       $0.entry(FileManager.default.fileExists(atPath: db.audio($0.id).path))
     }
@@ -218,8 +219,7 @@ import ServiceManagement
     }
   }
   func refreshDay() {
-    let value = totals
-    totals = value
+    stats = totals.stats
     saveHistory()
   }
   public func shutdown() {
