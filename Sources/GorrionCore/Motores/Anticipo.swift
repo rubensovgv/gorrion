@@ -4,7 +4,7 @@ import Foundation
 actor PrefixCache {
   private var results = [SHA256.Digest: Pipeline.Part]()
   private static func digest(_ samples: [Float]) -> SHA256.Digest {
-    samples.withUnsafeBytes { SHA256.hash(data: Data($0)) }
+    samples.withUnsafeBytes { SHA256.hash(data: $0) }
   }
   func get(_ samples: [Float]) -> Pipeline.Part? { results[Self.digest(samples)] }
   func process(file: URL, pipeline: Pipeline, options: AppSettings, terms: [DictionaryTerm]) async {
@@ -14,10 +14,8 @@ actor PrefixCache {
     local.rescueWithAPI = false
     do {
       while !Task.isCancelled {
-        try await Task.sleep(for: .seconds(1))
-        guard FileManager.default.fileExists(atPath: file.path) else { continue }
-        let size = try Audio.size(file)
-        guard size > Int(offset) + 90 * 64000 else { continue }
+        try await Task.sleep(for: .seconds(1), tolerance: .milliseconds(200))
+        guard let size = try? Audio.size(file), size > Int(offset) + 90 * 64000 else { continue }
         let handle = try FileHandle(forReadingFrom: file)
         defer { try? handle.close() }
         try handle.seek(toOffset: offset)
