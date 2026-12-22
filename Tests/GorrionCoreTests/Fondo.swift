@@ -532,3 +532,34 @@ private func enLlamada(_ a: FakeOutput, _ f: Fondo, _ id: UUID = UUID()) async t
   }
   try await eventually { a.output.volume == 0.375 && !a.file }
 }
+
+@Test(arguments: [BackgroundAudio.lower, .mute]) func fondoVeniaDeLlamada(_ mode: BackgroundAudio)
+  async throws
+{
+  let a = try FakeOutput()
+  let f = Fondo(a.root, a)
+  a.update { $0.inputRate = 48000 }
+  let id = UUID()
+  await f.begin(id, mode, nil)
+  try await eventually { a.output.muted }
+  a.update {
+    $0.volume = 0.2667
+    $0.muted = false
+  }
+  try await eventually { a.output.volume == (mode == .mute ? 0 : 0.2667 * 0.35) }
+  f.end(id)
+  try await eventually { a.output.volume == 0.2667 && a.output.muted }
+  a.update {
+    $0.inputRate = 24000
+    $0.volume = nil
+    $0.adjustable = false
+  }
+  try await Task.sleep(for: .milliseconds(20))
+  a.update {
+    $0.volume = mode == .mute ? 0 : 0.375 * 0.35
+    $0.adjustable = true
+    $0.muted = false
+  }
+  await f.restored()
+  #expect(a.output.volume == 0.375 && !a.output.muted && !a.file)
+}
