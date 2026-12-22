@@ -293,7 +293,7 @@ impl Portal {
     /// ellos puestos el pegado sería otra combinación.
     pub fn teclas_pulsadas(&self) -> bool {
         match self.estado.lock().unwrap_or_else(|e| e.into_inner()).toque {
-            Some((cuando, true)) => cuando.elapsed() < Duration::from_secs(5),
+            Some((cuando, true)) => cuando.elapsed() < Duration::from_millis(2500),
             Some((cuando, false)) => cuando.elapsed() < Duration::from_millis(250),
             None => false,
         }

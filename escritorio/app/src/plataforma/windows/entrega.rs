@@ -18,7 +18,7 @@ use windows::{
                 CloseClipboard, EmptyClipboard, EnumClipboardFormats, GetClipboardData, GetClipboardSequenceNumber,
                 IsClipboardFormatAvailable, OpenClipboard, SetClipboardData,
             },
-            Memory::{GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
+            Memory::{GMEM_MOVEABLE, GMEM_ZEROINIT, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock},
             Threading::{
                 GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_NAME_WIN32,
                 PROCESS_QUERY_LIMITED_INFORMATION, QueryFullProcessImageNameW,
@@ -104,6 +104,7 @@ fn poner(duena: HWND, texto: &str) -> bool {
 const TOPE: usize = 64 << 20;
 
 /// CRÍTICO: todo lo que había en el portapapeles, con cada formato. Si algo no se puede guardar, no se toca.
+/// Los que Windows rehace a partir de otro se saltan.
 fn guardar(duena: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
     let _a = Abierto::abrir(duena)?;
     let (mut todo, mut total, mut formato) = (Vec::new(), 0, 0);
@@ -114,7 +115,6 @@ fn guardar(duena: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
                 return Some(todo);
             }
             match formato {
-                // Windows los rehace a partir del mapa de bits o del metarchivo que sí se guarda.
                 2 if [8, 17].into_iter().any(|f| IsClipboardFormatAvailable(f).is_ok()) => continue,
                 9 if IsClipboardFormatAvailable(8).is_ok() => continue,
                 2 | 3 | 9 | 14 | 0x80..=0x8E | 0x200..=0x3FF => return None,
@@ -123,8 +123,11 @@ fn guardar(duena: HWND) -> Option<Vec<(u32, Vec<u8>)>> {
             let h = HGLOBAL(GetClipboardData(formato).ok()?.0);
             let largo = GlobalSize(h);
             total += largo;
+            if total > TOPE {
+                return None;
+            }
             let p = GlobalLock(h) as *const u8;
-            if p.is_null() || total > TOPE {
+            if p.is_null() {
                 return None;
             }
             todo.push((formato, std::slice::from_raw_parts(p, largo).to_vec()));
@@ -138,7 +141,7 @@ fn reponer(duena: HWND, todo: &[(u32, Vec<u8>)]) {
     unsafe {
         let _ = EmptyClipboard();
         for (formato, datos) in todo {
-            let Ok(h) = GlobalAlloc(GMEM_MOVEABLE, datos.len().max(1)) else { continue };
+            let Ok(h) = GlobalAlloc(GMEM_MOVEABLE | GMEM_ZEROINIT, datos.len().max(1)) else { continue };
             let p = GlobalLock(h) as *mut u8;
             if !p.is_null() {
                 p.copy_from_nonoverlapping(datos.as_ptr(), datos.len());

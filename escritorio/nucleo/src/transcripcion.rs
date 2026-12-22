@@ -112,6 +112,19 @@ pub struct Motor {
 const VOZ_ESCASA: f64 = 0.35;
 const ESPERADAS: &str = "si no vale ok okay gracias deacuerdo claro bien perfecto correcto listo hola adios porfavor denada yes yeah nope thanks thankyou sure fine great please hello bye";
 
+fn acaba_callado(x: &[f32]) -> bool {
+    x.len() > 8000 && x[x.len() - 8000..].iter().all(|v| v.abs() < 0.002)
+}
+
+fn lleva_termino(text: &str, terms: &[DictionaryTerm]) -> bool {
+    let palabras = |s: &str| {
+        let v: Vec<String> = s.split_whitespace().map(clave).filter(|p| !p.is_empty()).collect();
+        format!(" {} ", v.join(" "))
+    };
+    let dicho = palabras(&corregir(text, terms, false).0);
+    terms.iter().map(|t| palabras(&t.term)).any(|t| !t.trim().is_empty() && dicho.contains(&t))
+}
+
 impl Motor {
     pub fn nuevo(catalogo: Catalogo, red: Arc<dyn Red>, leer_clave: LeerClave) -> Self {
         Self {
@@ -341,9 +354,7 @@ impl Motor {
                         continue;
                     }
                 };
-                let silencio =
-                    x.len() > 8000 && x[x.len() - 8000..].iter().all(|v| v.abs() < 0.002);
-                let text = voz::limpiar(&raw, silencio);
+                let text = voz::limpiar(&raw, acaba_callado(x));
                 let latino = ["es", "en", "pt", "fr", "de", "it"]
                     .contains(&options.language.as_deref().unwrap_or(""));
                 if !engine.is_cloud()
@@ -365,8 +376,7 @@ impl Motor {
                     && engine != EngineID::ParakeetV3
                     && voice > 0.0
                     && voice < VOZ_ESCASA
-                    && !text.is_empty()
-                    && !terms.is_empty()
+                    && lleva_termino(&text, terms)
                     && self.eco(x, engine, options, terms, &text, limites, corte)?
                 {
                     return Ok(Parte::nueva("", id, false));
@@ -406,7 +416,7 @@ impl Motor {
             Err(Fallo::Cortado) => return Err(Fallo::Cortado),
             Err(_) => return Ok(false),
         };
-        let igual = |s: &str| clave(&corregir(&voz::limpiar(s, false), terms, options.remove_fillers).0);
+        let igual = |s: &str| clave(&corregir(&voz::limpiar(s, acaba_callado(x)), terms, options.remove_fillers).0);
         Ok(igual(&otra) != igual(text))
     }
 

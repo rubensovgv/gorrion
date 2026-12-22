@@ -83,7 +83,7 @@ done
     [[ -f "/usr/share/doc/$q/copyright" ]] || { echo "Falta la licencia de $p" >&2; exit 1; }
     printf '\n%80s\n\n%s\n\n' "" "$p" | tr ' ' -; cat "/usr/share/doc/$q/copyright"
   done
-  printf '\n%80s\n\ntype2-runtime\nhttps://github.com/AppImage/type2-runtime\n\n' ""
+  printf '\n%80s\n\n' "" | tr ' ' -; printf 'type2-runtime\nhttps://github.com/AppImage/type2-runtime\n\n'
   curl -fsSL --retry 3 https://raw.githubusercontent.com/AppImage/type2-runtime/20251108/LICENSE
 } >> "$r/usr/share/doc/gorrion/licencias.txt"
 ln -s usr/bin/gorrion "$r/AppRun"

@@ -39,6 +39,7 @@ En Linux se pega con Mayús+Insertar porque también funciona en las terminales.
 
 - **Windows, apps abiertas como administrador:** no reciben teclas de una app normal. Se copia el texto y se dice.
 - **GNOME:** pide permiso para los atajos y para pegar. El icono de la bandeja necesita la extensión AppIndicator. Sin ella, la app se abre desde el menú.
+- **KDE Plasma:** avisa con «Sesión de control remoto iniciada» al pegar. Se puede quitar desde el propio aviso.
 - **Sway y parecidos:** no hay portal de atajos. La app lo dice en Atajos. Se asigna `gorrion --alternar` a una tecla en la configuración del escritorio.
 - **Wayland sin XWayland:** no se ve la isla. El dictado se guarda igual.
 - **Mayús+Esc en Wayland:** muchos escritorios no lo aceptan. Allí cancelar es Ctrl+Mayús+Retroceso.

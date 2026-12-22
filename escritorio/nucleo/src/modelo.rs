@@ -1203,6 +1203,8 @@ impl Modelo {
                 self.e.history.insert(0, HistoryEntry { has_audio: true, ..e });
                 if estado == EntryStatus::Pending {
                     self.encargar(id, None, None);
+                } else if estado == EntryStatus::Cancelled {
+                    self.avisa(Notice::Cancelled(id));
                 }
                 self.reponer_fase();
                 self.siguiente();
@@ -1273,7 +1275,7 @@ impl Modelo {
             .spawn(move || {
                 let inicio = Instant::now();
                 if let Some(rx) = j.cierre.as_ref().and_then(|c| c.lock().ok()?.take()) {
-                    let _ = rx.recv_timeout(Duration::from_secs(2));
+                    let _ = rx.recv_timeout(Duration::from_secs(4));
                 }
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     motor.archivo(&archivo, &j.settings, &terms, &corte)

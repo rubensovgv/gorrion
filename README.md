@@ -109,7 +109,7 @@ On GNOME, pasting needs **Allow Remote Interaction** turned on in the system pro
 
 Uninstalling on Windows or Linux removes the app but keeps your dictations, settings and models. To erase them, delete `%LOCALAPPDATA%\Gorrion` or `~/.local/share/gorrion`.
 
-The AppImage adds itself to your menu. If you delete it, also delete `~/.local/share/applications/app.gorrion.Gorrion.desktop`.
+The AppImage adds itself to your menu. If you delete it, also delete `~/.local/share/applications/app.gorrion.Gorrion.desktop` and the `app.gorrion.Gorrion*` icons in `~/.local/share/icons`.
 
 To build it on Windows or Linux, see [docs/windows-linux.md](docs/windows-linux.md) (Spanish).
 
