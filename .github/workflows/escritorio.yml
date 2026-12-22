@@ -29,7 +29,7 @@ jobs:
         if: matrix.sistema == 'linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -yq --no-install-recommends pulseaudio pulseaudio-utils xvfb xdotool x11-utils x11-xkb-utils openbox xterm gedit imagemagick dbus dbus-x11 picom
+          sudo apt-get install -yq --no-install-recommends pulseaudio pulseaudio-utils xvfb xdotool x11-utils x11-xkb-utils openbox xterm gedit imagemagick dbus dbus-x11 picom libxkbcommon-x11-0 libxcursor1 libxi6 libx11-xcb1
       - uses: actions/cache@v4
         with:
           path: escritorio/target/motor
@@ -49,29 +49,40 @@ jobs:
       - name: Motor
         run: |
           bash scripts/motor.sh
-          raiz="$PWD/target/motor"; [[ "$OSTYPE" == msys* ]] && raiz="$(cygpath -m "$raiz")"
+          raiz="$PWD/target/motor"; [[ "$RUNNER_OS" == Windows ]] && raiz="$(cygpath -m "$raiz")"
           echo "GORRION_MOTOR=$raiz" >> "$GITHUB_ENV"
-          if [[ "$OSTYPE" == msys* ]]; then cygpath -w "$PWD/target/motor/lib" >> "$GITHUB_PATH"; else echo "LD_LIBRARY_PATH=$raiz/lib" >> "$GITHUB_ENV"; fi
+          if [[ "$RUNNER_OS" == Windows ]]; then cygpath -w "$PWD/target/motor/lib" >> "$GITHUB_PATH"; else echo "LD_LIBRARY_PATH=$raiz/lib" >> "$GITHUB_ENV"; fi
       - name: Modelo de prueba
         run: |
           m=target/modelos/ggml-parakeet-tdt-0.6b-v3-q8_0.bin; mkdir -p target/modelos
           [[ -f $m ]] || curl -fsSL --retry 3 -o $m https://huggingface.co/ggml-org/parakeet-GGUF/resolve/35156454d1a39de06863303dd209fd2bed6ee079/ggml-parakeet-tdt-0.6b-v3-q8_0.bin
           ls -l target/modelos
-      - name: Pruebas del núcleo
-        run: cargo test -p gorrion-nucleo
+      - name: Pruebas
+        run: cargo test --workspace
       - name: Compilar
-        run: cargo build --release -p gorrion --examples
-      - name: Recorrido en X11
-        if: matrix.sistema == 'linux'
-        run: bash pruebas/recorrido-x11.sh target/recorrido
+        run: cargo build --release -p gorrion --bins
       - name: Micro virtual
         if: matrix.sistema == 'windows'
         shell: pwsh
         run: ./pruebas/micro-virtual.ps1
-      - name: Recorrido en Windows
-        if: matrix.sistema == 'windows'
-        shell: pwsh
-        run: ./pruebas/recorrido.ps1 target/recorrido
+      - name: Recorrido
+        run: |
+          mkdir -p target/recorrido
+          recorre() {
+            [[ "$RUNNER_OS" == Linux ]] && . pruebas/x11.sh
+            python pruebas/recorrido.py target/recorrido/$1 --parte $1 ${2:-} --app "$(ls target/release/gorrion{,.exe} 2>/dev/null | head -1)" \
+              --modelo target/modelos/ggml-parakeet-tdt-0.6b-v3-q8_0.bin --voz target/motor/voz.wav 2>&1 | tee target/recorrido/$1.txt
+            return ${PIPESTATUS[0]}
+          }
+          set +e -o pipefail
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            (GORRION_PANTALLA=:11; recorre ventana --bajar) & a=$!
+            (GORRION_PANTALLA=:12; recorre dictado) & b=$!
+            wait $a; x=$?; wait $b; y=$?
+          else
+            recorre ventana --bajar; x=$?; recorre dictado; y=$?
+          fi
+          exit $((x + y))
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -268,7 +268,6 @@ impl Gorrion {
         self.buzon.ya(Modelo::arrancar);
     }
 
-    /// Espera a que el modelo haya atendido todo lo anterior.
     pub fn al_dia(&self) {
         let (tx, rx) = channel();
         let _ = self.buzon.0.send(Mensaje::Publicado(tx));
@@ -372,17 +371,18 @@ impl Gorrion {
         });
     }
 
-    pub fn cambiar_termino(&self, termino: DictionaryTerm) {
+    pub fn poner_termino(&self, termino: DictionaryTerm) {
         self.buzon.ya(move |m| {
             let nuevo = termino.term.trim().to_lowercase();
             let repetido = m.e.terms.iter().any(|t| t.id != termino.id && t.term.to_lowercase() == nuevo);
             if nuevo.is_empty() || repetido {
                 return;
             }
-            if let Some(t) = m.e.terms.iter_mut().find(|t| t.id == termino.id) {
-                *t = termino;
-                m.guardar_terminos();
+            match m.e.terms.iter_mut().find(|t| t.id == termino.id) {
+                Some(t) => *t = termino,
+                None => m.e.terms.insert(0, termino),
             }
+            m.guardar_terminos();
         });
     }
 
@@ -558,8 +558,11 @@ impl Modelo {
     }
 
     fn avisa(&mut self, n: Notice) {
-        self.e.notice = Some(n);
         self.e.notice_id += 1;
+        self.e.notices.push((self.e.notice_id, n.clone()));
+        let sobran = self.e.notices.len().saturating_sub(16);
+        self.e.notices.drain(..sobran);
+        self.e.notice = Some(n);
     }
 
     fn avisa_fallo(&mut self, entry: Option<Uuid>, e: &Fallo) {

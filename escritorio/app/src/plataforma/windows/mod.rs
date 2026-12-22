@@ -1,4 +1,5 @@
 pub mod audio;
+pub mod entorno;
 pub mod entrega;
 pub mod isla;
 pub mod sesion;

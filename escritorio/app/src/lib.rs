@@ -1,1 +1,14 @@
+pub mod app;
+pub mod bandeja;
+pub mod capturas;
+pub mod cli;
+pub mod control;
+pub mod demo;
+pub mod interfaz;
+pub mod isla_viva;
+pub mod letras;
+pub mod orden;
 pub mod plataforma;
+pub mod sonido;
+pub mod teclado;
+pub mod unica;

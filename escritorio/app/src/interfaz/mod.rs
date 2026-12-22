@@ -1,0 +1,10 @@
+pub mod aparato;
+pub mod bienvenida;
+pub mod dibujo;
+pub mod formato;
+pub mod isla;
+pub mod pantallas;
+pub mod piezas;
+pub mod raster;
+pub mod tema;
+pub mod vuelo;

@@ -139,7 +139,6 @@ impl Isla {
         Some((i32::from(t.dst_x) + i32::from(g.width) / 2, i32::from(t.dst_y) + i32::from(g.height) / 2))
     }
 
-    /// Zona libre de la pantalla con la ventana activa, o de la principal.
     pub fn pantalla(&self, activa: bool) -> Option<Pantalla> {
         let escala = self.escala();
         let raton = || {
@@ -204,7 +203,6 @@ impl Isla {
                 .is_some_and(|r| r.owner != x11rb::NONE)
     }
 
-    /// `puntos` son ARGB premultiplicados.
     pub fn pintar(&mut self, x: i32, y: i32, w: u32, h: u32, puntos: &[u32]) {
         let _ = self.volcar(x, y, w, h, puntos);
     }

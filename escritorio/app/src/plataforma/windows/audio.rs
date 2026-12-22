@@ -27,7 +27,6 @@ use windows::{
     core::{GUID, HSTRING},
 };
 
-/// Nombre del bus del dispositivo: «BTHENUM» y similares son Bluetooth.
 const BUS: PROPERTYKEY =
     PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 24 };
 

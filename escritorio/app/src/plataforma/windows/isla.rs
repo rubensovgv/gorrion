@@ -173,7 +173,6 @@ impl Isla {
         }
     }
 
-    /// `puntos` son ARGB premultiplicados.
     pub fn pintar(&mut self, x: i32, y: i32, w: u32, h: u32, puntos: &[u32]) {
         let ventana = self.ventana;
         let Some(l) = self.preparar(w, h) else { return };

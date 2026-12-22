@@ -34,7 +34,6 @@ xkb_compatibility "g" { interpret Any + AnyOf(all) { action = SetMods(modifiers=
 xkb_symbols "g" { key <LFSH> { type = "ONE_LEVEL", [ Shift_L ] }; key <INS> { type = "ONE_LEVEL", [ Insert ] }; modifier_map Shift { <LFSH> }; };
 };"#;
 
-/// Teclado virtual de Sway, Hyprland y otros compositores wlroots.
 pub struct Virtual(Mutex<(EventQueue<Nada>, ZwpVirtualKeyboardV1)>, Instant);
 
 impl Virtual {
