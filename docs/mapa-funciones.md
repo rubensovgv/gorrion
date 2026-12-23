@@ -5,6 +5,7 @@ Dónde vive cada función y cómo comprobarla. Los criterios `AC` están en [arq
 | Función | Código | Cómo comprobarla | Criterio |
 |---|---|---|---|
 | Grabar a disco y recuperar tomas huérfanas | `N/Grabacion`, `N/Modelo/Live.swift` | Matar la app mientras graba y reabrir: la toma sale en Historial | AC-1 |
+| Elegir micrófono | `N/Grabacion/Captura.swift`, `Sources/GorrionSeguro` | Con auriculares Bluetooth puestos, elegir cada micro de la lista y volver a «El del sistema»: graba con todos y la prueba suena, sin cerrarse | AC-16 |
 | Atajos, tocar o mantener | `N/Atajos`, `U/Pantallas/Atajos.swift` | Toque corto alterna; mantener graba hasta soltar | AC-2 |
 | Cancelar (⇧Escape, configurable) | `N/Atajos`, `N/Modelo/Cola.swift` | La toma cancelada queda en Historial con audio | AC-3 |
 | Audio largo y texto incompleto | `N/Motores/Audio.swift`, `N/Motores/Transcripcion.swift` | Audio de más de 5 min: no falta ninguna frase, tampoco en los cortes | AC-4 |

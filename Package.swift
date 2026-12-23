@@ -16,8 +16,9 @@ let package = Package(
   ],
   targets: [
     .systemLibrary(name: "CWhisper", path: "Vendor/CWhisper"),
+    .target(name: "GorrionSeguro"),
     .target(
-      name: "GorrionCore", dependencies: ["FluidAudio", "CWhisper"],
+      name: "GorrionCore", dependencies: ["FluidAudio", "CWhisper", "GorrionSeguro"],
       swiftSettings: [.unsafeFlags(["-I", vendor + "/include"])],
       linkerSettings: [
         .unsafeFlags([

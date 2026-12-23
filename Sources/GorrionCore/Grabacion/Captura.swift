@@ -2,6 +2,7 @@ import AVFoundation
 import Accelerate
 import CoreAudio
 import FluidAudio
+import GorrionSeguro
 import Synchronization
 
 private final class Cell: Sendable { let value = Atomic<Float>(0) }
@@ -44,15 +45,48 @@ enum Devices {
     }
     return status == noErr ? result : initial
   }
-  static func select(_ device: String?, _ node: AVAudioInputNode) throws {
-    if let device, var id = Devices.ids.first(where: { uid($0) == device || String($0) == device }),
-      let unit = node.audioUnit
-    {
-      guard
-        AudioUnitSetProperty(
-          unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, 4) == noErr
-      else { throw Failure(t("Micrófono no disponible", "Microphone unavailable")) }
+  // CRÍTICO: AVFAudio lanza excepciones de Objective-C que Swift no captura y cierran la app.
+  static func safely<T>(_ body: () throws -> T) throws -> T {
+    var result: Result<T, Error>?
+    do { try GorrionSeguro.intentar { result = Result { try body() } } } catch {
+      report("audio", error)
+      throw Failure(t("Micrófono no disponible", "Microphone unavailable"))
     }
+    guard let result else { throw Failure(t("Micrófono no disponible", "Microphone unavailable")) }
+    return try result.get()
+  }
+  // ARQUITECTURA: el micro que ya es el del sistema no se fija, así el motor conserva su salida.
+  @discardableResult
+  static func select(_ device: String?, _ node: AVAudioInputNode) throws -> Bool {
+    guard let device,
+      var id = Devices.ids.first(where: { uid($0) == device || String($0) == device }),
+      id != get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0)), let unit = node.audioUnit
+    else { return false }
+    guard
+      AudioUnitSetProperty(
+        unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &id, 4) == noErr
+    else { throw Failure(t("Micrófono no disponible", "Microphone unavailable")) }
+    return true
+  }
+  // CRÍTICO: tras fijar dispositivo el nodo declara el formato anterior; el real lo da la unidad.
+  static func format(_ node: AVAudioInputNode) throws -> AVAudioFormat {
+    var real = AudioStreamBasicDescription()
+    var size = UInt32(MemoryLayout<AudioStreamBasicDescription>.size)
+    var format = node.inputFormat(forBus: 0)
+    if let unit = node.audioUnit,
+      AudioUnitGetProperty(
+        unit, kAudioUnitProperty_StreamFormat, kAudioUnitScope_Input, 1, &real, &size) == noErr,
+      real.mSampleRate > 0, real.mChannelsPerFrame > 0,
+      real.mSampleRate != format.sampleRate || real.mChannelsPerFrame != format.channelCount,
+      let actual = AVAudioFormat(
+        standardFormatWithSampleRate: real.mSampleRate, channels: real.mChannelsPerFrame)
+    {
+      format = actual
+    }
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      throw Failure(t("Sin micrófono", "No microphone"))
+    }
+    return format
   }
   static func uid(_ id: AudioDeviceID) -> String? {
     get(id, kAudioDevicePropertyDeviceUID, Optional<Unmanaged<CFString>>.none)?.takeRetainedValue()
@@ -189,9 +223,10 @@ actor Capture {
   private var bluetooth = false
 
   func prepare() {
-    let format = engine.inputNode.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else { return }
-    engine.prepare()
+    try? Devices.safely {
+      _ = try Devices.format(engine.inputNode)
+      engine.prepare()
+    }
   }
   func start(
     _ url: URL, _ settings: AppSettings, failure: @escaping @MainActor @Sendable (Error) -> Void
@@ -226,6 +261,7 @@ actor Capture {
     reconnecting = true
     defer { reconnecting = false }
     var i = 0
+    var quick = true
     while !Task.isCancelled {
       if stopped.load(ordering: .relaxed) { return }
       detach()
@@ -236,7 +272,8 @@ actor Capture {
         return
       } catch {
         i = (i + 1) % 4
-        try await Task.sleep(for: .milliseconds(500))
+        try await Task.sleep(for: .milliseconds(quick ? 120 : 500))
+        quick = false
       }
     }
   }
@@ -246,49 +283,48 @@ actor Capture {
       try substitute(device, sink)
       return
     }
-    let node = engine.inputNode
-    try Devices.select(device, node)
-    var actual = AudioDeviceID(0)
-    var size = UInt32(4)
-    if let unit = node.audioUnit,
-      AudioUnitGetProperty(
-        unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &actual, &size)
-        == noErr
-    {
-      let transport = Devices.get(actual, kAudioDevicePropertyTransportType, UInt32(0))
-      bluetooth = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
-        .contains(transport)
-      wireless.store(bluetooth, ordering: .relaxed)
-    }
-    let format = node.outputFormat(forBus: 0)
-    guard format.sampleRate > 0, format.channelCount > 0 else {
-      throw Failure(t("Sin micrófono", "No microphone"))
-    }
-    let meter = meter
-    let converter = converter
-    let failed = failure
-    let block: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
-      guard let self, !self.stopped.load(ordering: .relaxed) else { return }
-      let x: [Float]
-      do { x = try converter.resampleBuffer(buffer) } catch {
-        guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
-          report("convert", error)
+    try Devices.safely {
+      let node = engine.inputNode
+      try Devices.select(device, node)
+      var actual = AudioDeviceID(0)
+      var size = UInt32(4)
+      if let unit = node.audioUnit,
+        AudioUnitGetProperty(
+          unit, kAudioOutputUnitProperty_CurrentDevice, kAudioUnitScope_Global, 0, &actual, &size)
+          == noErr
+      {
+        let transport = Devices.get(actual, kAudioDevicePropertyTransportType, UInt32(0))
+        bluetooth = [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE]
+          .contains(transport)
+        wireless.store(bluetooth, ordering: .relaxed)
+      }
+      let format = try Devices.format(node)
+      let meter = meter
+      let converter = converter
+      let failed = failure
+      let block: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
+        guard let self, !self.stopped.load(ordering: .relaxed) else { return }
+        let x: [Float]
+        do { x = try converter.resampleBuffer(buffer) } catch {
+          guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
+            report("convert", error)
+            return
+          }
+          let rate = buffer.format.sampleRate / 16000
+          x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
+        }
+        guard !x.isEmpty else { return }
+        do { try x.withUnsafeBytes { try sink.append($0) } } catch {
+          Task { @MainActor in failed?(error) }
           return
         }
-        let rate = buffer.format.sampleRate / 16000
-        x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
+        self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+        meter.push(vDSP.rootMeanSquare(x))
       }
-      guard !x.isEmpty else { return }
-      do { try x.withUnsafeBytes { try sink.append($0) } } catch {
-        Task { @MainActor in failed?(error) }
-        return
-      }
-      self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
-      meter.push(vDSP.rootMeanSquare(x))
+      tapping = true
+      node.installTap(onBus: 0, bufferSize: 1024, format: format, block: block)
+      try engine.start()
     }
-    node.installTap(onBus: 0, bufferSize: 1024, format: format, block: block)
-    tapping = true
-    try engine.start()
     observer = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self] _ in
@@ -303,9 +339,11 @@ actor Capture {
       NotificationCenter.default.removeObserver(observer)
       self.observer = nil
     }
-    engine.stop()
+    try? Devices.safely {
+      engine.stop()
+      if tapping { engine.inputNode.removeTap(onBus: 0) }
+    }
     if tapping {
-      engine.inputNode.removeTap(onBus: 0)
       tapping = false
       engine = AVAudioEngine()
     }
@@ -318,7 +356,7 @@ actor Capture {
     stopped.store(true, ordering: .relaxed)
     fondo?.end(session)
     if bluetooth && tapping {
-      engine.inputNode.removeTap(onBus: 0)
+      try? Devices.safely { engine.inputNode.removeTap(onBus: 0) }
       tapping = false
       Task {
         try? await Task.sleep(for: .milliseconds(350))
