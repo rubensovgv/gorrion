@@ -17,7 +17,7 @@ extension LiveGorrion {
   func begin(_ mode: RecordingMode) {
     guard active == nil, phase != .starting else { return }
     mark("tecla")
-    stopTrial()
+    stopTrial(rearm: false)
     idleRelease?.cancel()
     preload()
     stopPlayback()

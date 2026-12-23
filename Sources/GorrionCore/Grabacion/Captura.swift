@@ -95,9 +95,11 @@ enum Devices {
     }
     return format
   }
+  static func id(_ device: String?) -> AudioDeviceID? {
+    device.flatMap { d in ids.first { uid($0) == d || String($0) == d } }
+  }
   static func bluetooth(_ device: String?) -> Bool {
-    let chosen = device.flatMap { d in ids.first { uid($0) == d || String($0) == d } }
-    let id = chosen ?? get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
+    let id = id(device) ?? get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
     return [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(
       get(id, kAudioDevicePropertyTransportType, UInt32(0)))
   }
@@ -214,6 +216,7 @@ final class Feed: Sendable {
   struct State {
     var sink: RecorderSink?
     var ring = [Float]()
+    var pending = [Float]()
     var alive = 0.0
     var epoch = 0
   }
@@ -221,12 +224,18 @@ final class Feed: Sendable {
   private let state = Mutex(State())
   var alive: Double { state.withLock { $0.alive } }
   var epoch: Int { state.withLock { $0.epoch } }
-  // CRÍTICO: cada conexión tiene su época; un bloque tardío de la anterior no entra ni en el anillo ni en el archivo.
+  // CRÍTICO: cada conexión tiene su época; un bloque tardío de la anterior no entra ni en el anillo
+  // ni en el archivo. El anillo solo llega a disco delante del primer bloque real de la toma.
   func push(_ x: [Float], epoch: Int) throws -> Bool {
     try state.withLock { s in
       guard epoch == s.epoch else { return false }
       s.alive = ProcessInfo.processInfo.systemUptime
       if let sink = s.sink {
+        if !s.pending.isEmpty {
+          let before = s.pending
+          s.pending = []
+          try before.withUnsafeBytes { try sink.append($0) }
+        }
         try x.withUnsafeBytes { try sink.append($0) }
         return true
       }
@@ -239,15 +248,18 @@ final class Feed: Sendable {
     state.withLock { s in
       s.epoch += 1
       s.ring = []
+      s.pending = []
       s.alive = 0
     }
   }
-  func attach(_ sink: RecorderSink, preroll: Bool) throws {
-    try state.withLock { s in
-      let ring = preroll ? s.ring : []
+  @discardableResult
+  func attach(_ sink: RecorderSink, window: Double) -> Bool {
+    state.withLock { s in
+      let fresh = window > 0 && ProcessInfo.processInfo.systemUptime - s.alive < window
+      s.pending = fresh ? s.ring : []
       s.ring = []
-      if !ring.isEmpty { try ring.withUnsafeBytes { try sink.append($0) } }
       s.sink = sink
+      return fresh
     }
   }
 }
@@ -282,7 +294,8 @@ actor Capture {
   private var revision = 0
   private let busy = Busy()
   private let feed = Feed()
-  private var standby: (device: String?, system: AudioDeviceID)?
+  private var standby: (device: String?, system: AudioDeviceID, chosen: AudioDeviceID?)?
+  private var exhausted = false
   private var opening = false
   private var connected = false
 
@@ -297,7 +310,7 @@ actor Capture {
       do {
         wanted = device
         try connect(device)
-        standby = (device, system)
+        standby = (device, system, Devices.id(device))
         return
       } catch {
         detach()
@@ -331,12 +344,12 @@ actor Capture {
       var live = false
       if let sink, let waiting, tapping, !reconnecting, engine.isRunning,
         waiting.device == settings.microphoneID,
+        waiting.chosen == Devices.id(settings.microphoneID),
         waiting.system == Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
       {
-        // CRÍTICO: el anillo se vuelca antes de admitir bloques nuevos, y la toma solo se da por
-        // abierta cuando llega un bloque nuevo; si no llega, se abre desde cero.
-        let fresh = ProcessInfo.processInfo.systemUptime - feed.alive < 0.35
-        try feed.attach(sink, preroll: fresh)
+        // CRÍTICO: la toma solo se da por abierta cuando llega un bloque nuevo; si no llega, se abre
+        // desde cero y el anillo no llega a escribirse.
+        let fresh = feed.attach(sink, window: 0.35)
         wanted = settings.microphoneID
         for _ in 0..<(fresh ? 60 : 140) where heartbeat.load(ordering: .acquiring) == 0 {
           try await Task.sleep(for: .milliseconds(5))
@@ -347,7 +360,8 @@ actor Capture {
           mark("en espera")
         }
       } else if let sink {
-        try feed.attach(sink, preroll: false)
+        detach()
+        feed.attach(sink, window: 0)
       }
       if !live {
         try await reconnect(settings.microphoneID, opening: true)
@@ -374,10 +388,11 @@ actor Capture {
     if reconnecting {
       guard first else { return }
       while reconnecting { try await Task.sleep(for: .milliseconds(20)) }
-      if stopped.load(ordering: .relaxed) { return }
-      if connected { return }
+      if stopped.load(ordering: .relaxed) || connected { return }
+      if exhausted { throw Devices.unavailable }
     }
     reconnecting = true
+    exhausted = false
     defer { reconnecting = false }
     var seen = revision
     var i = 0
@@ -407,8 +422,11 @@ actor Capture {
       }
       do {
         try connect(target)
-        if standby != nil { standby = (wanted, system) }
-        opened.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+        if standby != nil {
+          standby = (wanted, system, Devices.id(wanted))
+        } else {
+          opened.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+        }
         return
       } catch {
         last = error
@@ -417,6 +435,7 @@ actor Capture {
         if attempts >= 8, !recording {
           detach()
           standby = nil
+          exhausted = true
           if first || opening { throw Devices.failure(last) }
           return
         }
@@ -498,10 +517,11 @@ actor Capture {
       NotificationCenter.default.removeObserver(observer)
       self.observer = nil
     }
+    // CRÍTICO: al cerrar una toma la época no cambia; el bloque en vuelo todavía tiene que escribirse.
+    if !stopped.load(ordering: .relaxed) { feed.renew() }
     engine.stop()
     untap()
     connected = false
-    feed.renew()
     if tapping {
       tapping = false
       engine = AVAudioEngine()

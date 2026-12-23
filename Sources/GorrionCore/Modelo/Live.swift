@@ -258,7 +258,7 @@ import ServiceManagement
     saveHistory()
   }
   public func shutdown() {
-    stopTrial()
+    stopTrial(rearm: false)
     advance?.cancel()
     pressure?.cancel()
     preloading?.cancel()

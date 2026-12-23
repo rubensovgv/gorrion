@@ -15,7 +15,8 @@ import Testing
   let first = feed.epoch
   #expect(try !feed.push([Float](repeating: 1, count: Feed.keep), epoch: first))
   #expect(try !feed.push([2, 2], epoch: first))
-  try feed.attach(sink, preroll: true)
+  #expect(feed.attach(sink, window: 1))
+  #expect(written.withLock { $0 }.isEmpty)
   #expect(try feed.push([3], epoch: first))
   let all = written.withLock { $0 }
   #expect(all.count == Feed.keep + 1)
@@ -37,9 +38,11 @@ import Testing
   #expect(feed.alive == 0)
   #expect(try !feed.push([9], epoch: old))
   _ = try feed.push([5], epoch: feed.epoch)
-  try feed.attach(sink, preroll: true)
+  feed.attach(sink, window: 1)
   #expect(try !feed.push([9], epoch: old))
-  #expect(written.withLock { $0 } == [5])
+  #expect(written.withLock { $0 }.isEmpty)
+  #expect(try feed.push([6], epoch: feed.epoch))
+  #expect(written.withLock { $0 } == [5, 6])
 }
 
 @Test func anilloSinVolcar() throws {
@@ -47,6 +50,18 @@ import Testing
   let sink = RecorderSink { data, _ in written.withLock { $0 += data.count } }
   let feed = Feed()
   _ = try feed.push([1, 1, 1], epoch: feed.epoch)
-  try feed.attach(sink, preroll: false)
-  #expect(written.withLock { $0 } == 0)
+  #expect(!feed.attach(sink, window: 0))
+  #expect(try feed.push([7], epoch: feed.epoch))
+  #expect(written.withLock { $0 } == 4)
+}
+
+@Test func anilloNoLlegaADiscoSinBloqueNuevo() throws {
+  let written = Mutex(0)
+  let sink = RecorderSink { data, _ in written.withLock { $0 += data.count } }
+  let feed = Feed()
+  _ = try feed.push([1, 1, 1], epoch: feed.epoch)
+  #expect(feed.attach(sink, window: 1))
+  feed.renew()
+  #expect(try feed.push([7], epoch: feed.epoch))
+  #expect(written.withLock { $0 } == 4)
 }

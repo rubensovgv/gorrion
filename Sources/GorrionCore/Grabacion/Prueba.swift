@@ -177,6 +177,8 @@ extension LiveGorrion {
         stopTrial()
         return
       }
+      await arming?.value
+      guard self.trial === trial else { return }
       connectTrial()
       try? await Task.sleep(for: .seconds(2))
       guard self.trial === trial, !Task.isCancelled else { return }
@@ -213,13 +215,15 @@ extension LiveGorrion {
       if self.trial === trial { stopTrial() }
     }
   }
-  func stopTrial() {
+  func stopTrial(rearm: Bool = true) {
     guard let trial else { return }
     trialTask?.cancel()
     self.trial = nil
     testingMicrophone = false
-    let closing = Task { await trial.stop() }
-    if active == nil, phase != .starting, capture.real, simulateInput == nil, warmInput == nil {
+    let closing = Task.detached { await trial.stop() }
+    if rearm, active == nil, phase != .starting, capture.real, simulateInput == nil,
+      warmInput == nil, microphonePermission == .granted
+    {
       let next = Capture(meter: voiceMeter, fondo: fondo)
       let old = capture
       old.stopped.store(true, ordering: .relaxed)
