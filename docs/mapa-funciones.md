@@ -17,7 +17,7 @@ Dónde vive cada función y cómo comprobarla. Los criterios `AC` están en [arq
 | Diccionario y corrección | `N/Diccionario`, `U/Pantallas/Diccionario.swift` | Añadir con ⇧⌃Espacio y dictar el término con API y en local | AC-7 |
 | Historial, audio y repetir | `N/Historial`, `U/Pantallas/Historial.swift` | Reproducir, copiar, repetir con otro motor; guarda 20 transcritas y 20 canceladas; las que no tienen texto por un fallo no se borran solas | AC-8 |
 | Métricas | `N/Metricas`, `U/Pantallas/Actividad.swift` | Repetir una toma no suma palabras; la racha aguanta el cambio de día | AC-9 |
-| Pegar y portapapeles | `N/Entrega` | Pega donde esté el cursor al entregar. En Gorrión o con entrada segura solo copia | AC-1 |
+| Pegar y portapapeles | `N/Entrega` | Pega donde esté el cursor al entregar y el portapapeles conserva lo que tenía (texto o imagen). En Gorrión o con entrada segura solo copia | AC-1 |
 | Barra de menús | `U/App/MenuBarra.swift` | Copiar y pegar la última | AC-10 |
 | Panel de grabación | `U/HUD` | El gorrión pía con la voz; cancelar y aceptar; no roba el foco | AC-11 |
 | Música y vídeos al dictar | `N/Grabacion/Fondo.swift`, `N/Grabacion/Salida.swift`, `U/Pantallas/Ajustes.swift` | Con auriculares Bluetooth y música: baja suave, no cruje y vuelve al volumen exacto, también al salir a mitad o cambiar de auriculares | AC-21 |

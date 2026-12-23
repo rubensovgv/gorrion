@@ -17,6 +17,7 @@ import OSLog
       .maskCommand, .maskShift, .maskControl, .maskAlternate, .maskSecondaryFn,
     ]).isEmpty
   }
+  var board = NSPasteboard.general
   var wait: Duration = .seconds(3)
   var maximumWait: Duration = .seconds(180)
   var post: (String) -> Outcome = { letter in
@@ -93,13 +94,54 @@ import OSLog
     Self.logger.notice(
       "origen=\(origin ?? "desconocida", privacy: .public) destino=\(destination, privacy: .public) pegado=\(outcome == .pegado, privacy: .public) motivo=\(outcome.rawValue, privacy: .public)"
     )
-    if outcome == .pegado { try? await Task.sleep(for: Self.pasteDelay) }
+    if outcome == .pegado {
+      try? await Task.sleep(for: Self.pasteDelay)
+      Self.giveBack(board)
+    }
     return outcome
   }
-  static func copy(_ text: String) -> Int? {
-    let pb = NSPasteboard.general
+  // ARQUITECTURA: tras pegar, el portapapeles vuelve a tener lo que había antes de dictar. Si no se
+  // pudo pegar, el texto se queda en él para pegarlo a mano.
+  static var kept = [NSPasteboard.Name: (items: [NSPasteboardItem], change: Int)]()
+  static var returning = [NSPasteboard.Name: Task<Void, Never>]()
+  static let returnDelay: Duration = .milliseconds(450)
+  static func snapshot(_ pb: NSPasteboard = .general) -> [NSPasteboardItem]? {
+    var items = [NSPasteboardItem]()
+    for item in pb.pasteboardItems ?? [] {
+      let copy = NSPasteboardItem()
+      for type in item.types {
+        guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
+          return nil
+        }
+      }
+      items.append(copy)
+    }
+    return items
+  }
+  static func copy(_ text: String) -> Int? { copy(text, on: .general) }
+  static func copy(_ text: String, on pb: NSPasteboard) -> Int? {
+    returning.removeValue(forKey: pb.name)?.cancel()
+    let before = kept[pb.name].flatMap { $0.change == pb.changeCount ? $0.items : nil } ?? snapshot(pb)
     pb.clearContents()
-    return pb.setString(text, forType: .string) ? pb.changeCount : nil
+    guard pb.setString(text, forType: .string) else {
+      kept[pb.name] = nil
+      return nil
+    }
+    kept[pb.name] = before.map { ($0, pb.changeCount) }
+    return pb.changeCount
+  }
+  // CRÍTICO: la app de destino lee el portapapeles un instante después del ⌘V; devolverlo antes pegaría lo antiguo.
+  static func giveBack(_ pb: NSPasteboard) {
+    guard let saved = kept[pb.name] else { return }
+    returning[pb.name]?.cancel()
+    returning[pb.name] = Task {
+      try? await Task.sleep(for: returnDelay)
+      guard !Task.isCancelled, pb.changeCount == saved.change else { return }
+      pb.clearContents()
+      if !saved.items.isEmpty && !pb.writeObjects(saved.items) { report("clipboard", Store.failure) }
+      kept[pb.name] = nil
+      returning[pb.name] = nil
+    }
   }
   static func selected() async -> String? {
     guard AXIsProcessTrusted(), !IsSecureEventInputEnabled() else { return nil }
@@ -116,16 +158,7 @@ import OSLog
     }
     let pb = NSPasteboard.general
     let original = pb.changeCount
-    var snapshot = [NSPasteboardItem]()
-    for item in pb.pasteboardItems ?? [] {
-      let copy = NSPasteboardItem()
-      for type in item.types {
-        guard let data = item.data(forType: type), copy.setData(data, forType: type) else {
-          return nil
-        }
-      }
-      snapshot.append(copy)
-    }
+    guard let snapshot = snapshot(pb) else { return nil }
     guard await Delivery().command("c", unchanged: original) == .pegado else { return nil }
     for _ in 0..<35 {
       try? await Task.sleep(for: .milliseconds(15))
