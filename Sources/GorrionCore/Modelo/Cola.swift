@@ -55,6 +55,7 @@ extension LiveGorrion {
       let options = settings
       if let provider = options.engine.provider { Task { await provider.client.warm() } }
       let previous = draining
+      let pending = arming
       draining = nil
       opening = Task { [self] in
         do {
@@ -63,6 +64,7 @@ extension LiveGorrion {
             return
           }
           if let previous { await previous.detach() }
+          await pending?.value
           try Task.checkCancellation()
           try await input.start(url, options) { [weak self] error in
             if self?.active?.id == entry.id { self?.failRecording(error) }
@@ -211,13 +213,8 @@ extension LiveGorrion {
     let closing = Task { await input.stop() }
     if input.real, simulateInput == nil, warmInput == nil {
       let following = Capture(meter: voiceMeter, fondo: fondo)
-      let uid = settings.microphoneID
-      let hot = settings.alwaysReady
       capture = following
-      Task {
-        await closing.value
-        await following.prepare(uid, hot: hot)
-      }
+      arm(following, after: closing)
     }
 
     let file = store.audio(entry.id)

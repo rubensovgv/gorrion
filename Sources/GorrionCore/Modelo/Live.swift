@@ -87,21 +87,28 @@ import ServiceManagement
   @ObservationIgnored var pipeline: Pipeline
   @ObservationIgnored var pressure: (any DispatchSourceMemoryPressure)?
   // ARQUITECTURA: sin dictado en marcha, la captura en reposo se rehace con el micro y el modo vigentes.
+  // Durante la prueba de micrófono no queda en espera, para que lo dicho en ella no llegue a una toma.
   func rearm() {
     guard active == nil, phase != .starting, capture.real, simulateInput == nil, warmInput == nil,
       microphonePermission == .granted
     else { return }
     let old = capture
     let next = Capture(meter: voiceMeter, fondo: fondo)
-    let uid = settings.microphoneID
-    let hot = settings.alwaysReady
     old.stopped.store(true, ordering: .relaxed)
     capture = next
-    Task {
-      await old.stop()
+    arm(next, after: Task { await old.stop() })
+  }
+  func arm(_ next: Capture, after closing: Task<Void, Never>) {
+    let uid = settings.microphoneID
+    let hot = settings.alwaysReady && !testingMicrophone
+    let previous = arming
+    arming = Task {
+      await previous?.value
+      await closing.value
       await next.prepare(uid, hot: hot)
     }
   }
+  @ObservationIgnored var arming: Task<Void, Never>?
   @ObservationIgnored var preloading: Task<Void, Never>?
   @ObservationIgnored var draining: Capture?
   func preload() {

@@ -215,12 +215,16 @@ final class Feed: Sendable {
     var sink: RecorderSink?
     var ring = [Float]()
     var alive = 0.0
+    var epoch = 0
   }
   static let keep = 4800
   private let state = Mutex(State())
   var alive: Double { state.withLock { $0.alive } }
-  func push(_ x: [Float]) throws -> Bool {
+  var epoch: Int { state.withLock { $0.epoch } }
+  // CRÍTICO: cada conexión tiene su época; un bloque tardío de la anterior no entra ni en el anillo ni en el archivo.
+  func push(_ x: [Float], epoch: Int) throws -> Bool {
     try state.withLock { s in
+      guard epoch == s.epoch else { return false }
       s.alive = ProcessInfo.processInfo.systemUptime
       if let sink = s.sink {
         try x.withUnsafeBytes { try sink.append($0) }
@@ -231,13 +235,19 @@ final class Feed: Sendable {
       return false
     }
   }
-  func attach(_ sink: RecorderSink, preroll: Bool) throws -> [Float] {
+  func renew() {
+    state.withLock { s in
+      s.epoch += 1
+      s.ring = []
+      s.alive = 0
+    }
+  }
+  func attach(_ sink: RecorderSink, preroll: Bool) throws {
     try state.withLock { s in
       let ring = preroll ? s.ring : []
       s.ring = []
       if !ring.isEmpty { try ring.withUnsafeBytes { try sink.append($0) } }
       s.sink = sink
-      return ring
     }
   }
 }
@@ -272,18 +282,22 @@ actor Capture {
   private var revision = 0
   private let busy = Busy()
   private let feed = Feed()
-  private var standby: (device: String?, system: AudioDeviceID, since: Double)?
+  private var standby: (device: String?, system: AudioDeviceID)?
+  private var opening = false
+  private var connected = false
 
   nonisolated var real: Bool { substitute == nil }
   // ARQUITECTURA: el motor queda montado con el micro elegido; en espera además queda arrancado.
   func prepare(_ device: String?, hot: Bool = false) {
-    guard substitute == nil, !tapping, !stopped.load(ordering: .relaxed) else { return }
+    guard substitute == nil, sink == nil, !tapping, !reconnecting,
+      !stopped.load(ordering: .relaxed)
+    else { return }
     let system = Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
     if hot, !Devices.bluetooth(device) {
       do {
         wanted = device
         try connect(device)
-        standby = (device, system, ProcessInfo.processInfo.systemUptime)
+        standby = (device, system)
         return
       } catch {
         detach()
@@ -310,24 +324,32 @@ actor Capture {
       let sink = sink
       if let ready { for await _ in ready {} }
       try Task.checkCancellation()
-      let now = ProcessInfo.processInfo.systemUptime
       let waiting = standby
       standby = nil
-      if let sink, let waiting, tapping, waiting.device == settings.microphoneID,
-        waiting.system == Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0)),
-        now - feed.alive < 0.35 || now - waiting.since < 0.6
+      opening = true
+      defer { opening = false }
+      var live = false
+      if let sink, let waiting, tapping, !reconnecting, engine.isRunning,
+        waiting.device == settings.microphoneID,
+        waiting.system == Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
       {
-        // CRÍTICO: el anillo se vuelca al archivo antes de admitir bloques nuevos, bajo el mismo cerrojo.
-        let before = try feed.attach(sink, preroll: now - feed.alive < 0.35)
+        // CRÍTICO: el anillo se vuelca antes de admitir bloques nuevos, y la toma solo se da por
+        // abierta cuando llega un bloque nuevo; si no llega, se abre desde cero.
+        let fresh = ProcessInfo.processInfo.systemUptime - feed.alive < 0.35
+        try feed.attach(sink, preroll: fresh)
         wanted = settings.microphoneID
-        opened.store(now, ordering: .releasing)
-        if !before.isEmpty {
-          heartbeat.store(now, ordering: .releasing)
-          meter.push(vDSP.rootMeanSquare(before))
+        for _ in 0..<(fresh ? 60 : 140) where heartbeat.load(ordering: .acquiring) == 0 {
+          try await Task.sleep(for: .milliseconds(5))
         }
-        mark("en espera")
-      } else {
-        if let sink { _ = try feed.attach(sink, preroll: false) }
+        live = heartbeat.load(ordering: .acquiring) > 0
+        if live {
+          opened.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+          mark("en espera")
+        }
+      } else if let sink {
+        try feed.attach(sink, preroll: false)
+      }
+      if !live {
         try await reconnect(settings.microphoneID, opening: true)
         mark("conectado")
       }
@@ -344,17 +366,24 @@ actor Capture {
       throw Failure(t("Queda poco espacio", "Low disk space"))
     }
   }
-  // CRÍTICO: al abrir se desiste tras 8 intentos; con audio ya grabado se insiste sin límite.
-  func reconnect(_ device: String?, opening: Bool = false) async throws {
+  // CRÍTICO: sin audio de la toma se desiste tras 8 intentos; con audio ya grabado se insiste sin límite.
+  func reconnect(_ device: String?, opening first: Bool = false) async throws {
     wanted = device
     revision += 1
-    guard !reconnecting, !stopped.load(ordering: .relaxed) else { return }
+    guard !stopped.load(ordering: .relaxed) else { return }
+    if reconnecting {
+      guard first else { return }
+      while reconnecting { try await Task.sleep(for: .milliseconds(20)) }
+      if stopped.load(ordering: .relaxed) { return }
+      if connected { return }
+    }
     reconnecting = true
     defer { reconnecting = false }
     var seen = revision
     var i = 0
     var attempts = 0
     var quick = true
+    var last: Error = Devices.unavailable
     while !Task.isCancelled {
       if stopped.load(ordering: .relaxed) { return }
       if seen != revision {
@@ -367,19 +396,28 @@ actor Capture {
       let ready = attempts == 0 && warm.map { $0.device == wanted && $0.system == system } == true
       if !ready { engine = AVAudioEngine() }
       warm = nil
+      let target = i < 2 ? wanted : nil
+      // ARQUITECTURA: en espera no se arranca un micro Bluetooth; dejaría los auriculares en modo llamada.
+      if standby != nil, !opening, Devices.bluetooth(target) {
+        standby = nil
+        if let node = try? GorrionSeguro.entrada(engine), (try? Devices.select(wanted, node)) != nil {
+          warm = (wanted, system)
+        }
+        return
+      }
       do {
-        try connect(i < 2 ? wanted : nil)
+        try connect(target)
+        if standby != nil { standby = (wanted, system) }
         opened.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
         return
       } catch {
+        last = error
         attempts += 1
-        if opening, attempts >= 8 {
-          detach()
-          throw Devices.failure(error)
-        }
-        if standby != nil, attempts >= 8 {
+        let recording = heartbeat.load(ordering: .acquiring) > 0
+        if attempts >= 8, !recording {
           detach()
           standby = nil
+          if first || opening { throw Devices.failure(last) }
           return
         }
         i = (i + 1) % 4
@@ -412,6 +450,7 @@ actor Capture {
     let meter = meter
     let converter = converter
     let feed = feed
+    let epoch = feed.epoch
     let busy = busy
     let block: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
       busy.count.add(1, ordering: .acquiringAndReleasing)
@@ -427,7 +466,7 @@ actor Capture {
         x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
       }
       guard !x.isEmpty else { return }
-      do { guard try feed.push(x) else { return } } catch {
+      do { guard try feed.push(x, epoch: epoch) else { return } } catch {
         Task { await self.awaitFailure(error) }
         return
       }
@@ -437,6 +476,7 @@ actor Capture {
     try GorrionSeguro.tap(node, marcos: 1024, formato: format, bloque: block)
     tapping = true
     try GorrionSeguro.arrancar(engine)
+    connected = true
     observer = NotificationCenter.default.addObserver(
       forName: .AVAudioEngineConfigurationChange, object: engine, queue: .main
     ) { [weak self, weak engine] _ in
@@ -460,6 +500,8 @@ actor Capture {
     }
     engine.stop()
     untap()
+    connected = false
+    feed.renew()
     if tapping {
       tapping = false
       engine = AVAudioEngine()

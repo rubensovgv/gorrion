@@ -168,6 +168,7 @@ extension LiveGorrion {
     let trial = MicrophoneTrial()
     self.trial = trial
     testingMicrophone = true
+    rearm()
     capture.meter.reset()
     trialTask = Task { [self, trial] in
       if microphonePermission != .granted { await requestMicrophone() }
@@ -217,6 +218,16 @@ extension LiveGorrion {
     trialTask?.cancel()
     self.trial = nil
     testingMicrophone = false
-    Task { await trial.stop() }
+    let closing = Task { await trial.stop() }
+    if active == nil, phase != .starting, capture.real, simulateInput == nil, warmInput == nil {
+      let next = Capture(meter: voiceMeter, fondo: fondo)
+      let old = capture
+      old.stopped.store(true, ordering: .relaxed)
+      capture = next
+      arm(next, after: Task {
+        await closing.value
+        await old.stop()
+      })
+    }
   }
 }

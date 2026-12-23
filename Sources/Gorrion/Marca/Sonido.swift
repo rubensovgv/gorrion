@@ -38,7 +38,8 @@ final class Sonido {
     func preparar(_ guardado: String) {
         let nuevo = Timbre.de(guardado)
         guard nuevo != timbre else { return }
-        toma?.stop()
+        let vieja = toma
+        Self.cola.async { vieja?.stop() }
         timbre = nuevo
         toma = Self.archivo(nuevo, momento).flatMap { NSSound(contentsOf: $0, byReference: false) }
     }
