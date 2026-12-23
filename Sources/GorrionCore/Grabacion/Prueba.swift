@@ -1,6 +1,7 @@
 import AVFoundation
 import CoreAudio
 import FluidAudio
+import GorrionSeguro
 import Synchronization
 
 actor MicrophoneTrial {
@@ -8,7 +9,7 @@ actor MicrophoneTrial {
   let storage = Storage()
   private var engine: AVAudioEngine?
   private var output: AVAudioEngine?
-  private var monitor: NSObjectProtocol?
+  private var monitors = [NSObjectProtocol]()
   private var direct = false
   private var replaying = false
   private var closed = false
@@ -19,13 +20,16 @@ actor MicrophoneTrial {
         && transport != kAudioDeviceTransportTypeUnknown)
   }
   static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
-    guard let from = buffer.floatChannelData,
-      let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
-      let to = copy.floatChannelData
+    guard let copy = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength)
     else { return nil }
     copy.frameLength = buffer.frameLength
-    for i in 0..<Int(buffer.format.channelCount) {
-      to[i].update(from: from[i], count: Int(buffer.frameLength))
+    let from = UnsafeMutableAudioBufferListPointer(
+      UnsafeMutablePointer(mutating: buffer.audioBufferList))
+    let to = UnsafeMutableAudioBufferListPointer(copy.mutableAudioBufferList)
+    for (a, b) in zip(from, to) {
+      if let source = a.mData, let target = b.mData {
+        memcpy(target, source, Int(min(a.mDataByteSize, b.mDataByteSize)))
+      }
     }
     return copy
   }
@@ -46,27 +50,38 @@ actor MicrophoneTrial {
     let store = storage
     let listen = direct
     engine = e
-    try Devices.safely {
-      let input = e.inputNode
+    do {
+      let input = try GorrionSeguro.entrada(e)
       let chosen = try Devices.select(device, input)
       let format = try Devices.format(input)
       // ARQUITECTURA: entrada y salida comparten unidad; con un micro elegido la escucha va por otro motor.
       var player: AVAudioPlayerNode?
       if direct, !chosen {
-        e.connect(input, to: e.mainMixerNode, format: format)
+        try GorrionSeguro.conectar(e, de: input, a: try GorrionSeguro.mezclador(e), formato: format)
       } else if direct {
         let o = AVAudioEngine()
         let p = AVAudioPlayerNode()
-        o.attach(p)
-        o.connect(p, to: o.mainMixerNode, format: format)
-        try o.start()
-        p.play()
+        try GorrionSeguro.adjuntar(p, a: o)
+        try GorrionSeguro.conectar(o, de: p, a: try GorrionSeguro.mezclador(o), formato: format)
         output = o
         player = p
       }
-      nonisolated(unsafe) let live = player
-      input.installTap(onBus: 0, bufferSize: 512, format: format) { @Sendable b, _ in
-        if let live, let copy = Self.copy(b) { live.scheduleBuffer(copy) }
+      // CRÍTICO: fijar el micro puede avisar de un cambio que detiene el motor recién arrancado.
+      for source in [e, output].compactMap({ $0 }) {
+        monitors.append(
+          NotificationCenter.default.addObserver(
+            forName: .AVAudioEngineConfigurationChange, object: source, queue: nil
+          ) { [weak self, weak e] _ in
+            Task { await self?.changed(e, device, meter, ended) }
+          })
+      }
+      if let output, let player {
+        try GorrionSeguro.arrancar(output)
+        try GorrionSeguro.reproducir(player)
+      }
+      let live = player
+      try GorrionSeguro.tap(input, marcos: 512, formato: format) { @Sendable b, _ in
+        if let live, let copy = Self.copy(b) { try? GorrionSeguro.programar(copy, en: live) }
         do {
           let x = try converter.resampleBuffer(b)
           meter.push(sqrt(x.reduce(0) { $0 + $1 * $1 } / Float(max(1, x.count))))
@@ -78,33 +93,30 @@ actor MicrophoneTrial {
           Task { @MainActor in ended() }
         }
       }
-      try e.start()
-    }
-    monitor = NotificationCenter.default.addObserver(
-      forName: .AVAudioEngineConfigurationChange, object: e, queue: nil
-    ) { [weak self, weak e] _ in
-      Task { await self?.changed(e, device, meter, ended) }
-    }
+      try GorrionSeguro.arrancar(e)
+    } catch { throw Devices.failure(error) }
   }
-  // CRÍTICO: fijar el micro puede avisar de un cambio que detiene el motor recién arrancado.
   func changed(
     _ e: AVAudioEngine?, _ device: String?, _ meter: Meter,
     _ ended: @escaping @MainActor @Sendable () -> Void
   ) {
     guard let e, engine === e, !closed, !replaying else { return }
     restarts += 1
-    if restarts <= 2, (try? start(device, meter: meter, again: true, ended: ended)) != nil { return }
+    if restarts <= 2 {
+      do {
+        try start(device, meter: meter, again: true, ended: ended)
+        return
+      } catch { report("trial", error) }
+    }
     Task { @MainActor in ended() }
   }
   func stopEngine() {
-    if let monitor {
-      NotificationCenter.default.removeObserver(monitor)
-      self.monitor = nil
-    }
-    try? Devices.safely {
-      output?.stop()
-      engine?.stop()
-      if !replaying { engine?.inputNode.removeTap(onBus: 0) }
+    monitors.forEach { NotificationCenter.default.removeObserver($0) }
+    monitors.removeAll()
+    output?.stop()
+    engine?.stop()
+    if !replaying, let engine, let node = try? GorrionSeguro.entrada(engine) {
+      try? GorrionSeguro.quitarTap(node)
     }
     output = nil
     engine = nil
@@ -123,10 +135,11 @@ actor MicrophoneTrial {
     let player = AVAudioPlayerNode()
     engine = e
     let buffer = try Audio.buffer(x)
-    try Devices.safely {
-      e.attach(player)
-      e.connect(player, to: e.mainMixerNode, format: buffer.format)
-      player.installTap(onBus: 0, bufferSize: 512, format: buffer.format) { @Sendable b, _ in
+    do {
+      try GorrionSeguro.adjuntar(player, a: e)
+      try GorrionSeguro.conectar(
+        e, de: player, a: try GorrionSeguro.mezclador(e), formato: buffer.format)
+      try GorrionSeguro.tap(player, marcos: 512, formato: buffer.format) { @Sendable b, _ in
         if let data = b.floatChannelData?[0] {
           meter.push(
             sqrt(
@@ -135,12 +148,12 @@ actor MicrophoneTrial {
               } / Float(max(1, b.frameLength))))
         }
       }
-      try e.start()
-    }
+      try GorrionSeguro.arrancar(e)
+    } catch { throw Devices.failure(error) }
     player.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { @Sendable _ in
       Task { @MainActor in ended() }
     }
-    player.play()
+    try GorrionSeguro.reproducir(player)
     return true
   }
 }
