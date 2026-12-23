@@ -221,12 +221,17 @@ actor Capture {
   private var observer: NSObjectProtocol?
   private var tapping = false
   private var bluetooth = false
+  private var warm: String??
 
-  func prepare() {
-    try? Devices.safely {
-      _ = try Devices.format(engine.inputNode)
-      engine.prepare()
+  nonisolated var real: Bool { substitute == nil }
+  // ARQUITECTURA: el motor queda montado con el micro elegido y sin arrancar; abrir solo lo arranca.
+  func prepare(_ device: String?) {
+    guard substitute == nil, !tapping, !stopped.load(ordering: .relaxed) else { return }
+    let ready: Bool? = try? Devices.safely {
+      try Devices.select(device, engine.inputNode)
+      return true
     }
+    warm = ready == true ? .some(device) : nil
   }
   func start(
     _ url: URL, _ settings: AppSettings, failure: @escaping @MainActor @Sendable (Error) -> Void
@@ -265,7 +270,8 @@ actor Capture {
     while !Task.isCancelled {
       if stopped.load(ordering: .relaxed) { return }
       detach()
-      engine = AVAudioEngine()
+      if warm != .some(device) || i > 0 { engine = AVAudioEngine() }
+      warm = nil
       do {
         try connect(i < 2 ? device : nil)
         opened.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)

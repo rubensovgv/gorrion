@@ -207,6 +207,15 @@ extension LiveGorrion {
     opening?.cancel()
     draining = input
     let closing = Task { await input.stop() }
+    if input.real, simulateInput == nil, warmInput == nil {
+      let following = Capture(meter: voiceMeter, fondo: fondo)
+      let uid = settings.microphoneID
+      capture = following
+      Task {
+        await closing.value
+        await following.prepare(uid)
+      }
+    }
 
     let file = store.audio(entry.id)
     entry.hasAudio = FileManager.default.fileExists(atPath: file.path)

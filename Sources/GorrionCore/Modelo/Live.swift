@@ -197,7 +197,8 @@ import ServiceManagement
         warmInput()
       } else {
         let c = capture
-        Task { await c.prepare() }
+        let uid = settings.microphoneID
+        Task { await c.prepare(uid) }
       }
     }
     dayObserver = NotificationCenter.default.addObserver(
