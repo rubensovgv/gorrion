@@ -95,6 +95,12 @@ enum Devices {
     }
     return format
   }
+  static func bluetooth(_ device: String?) -> Bool {
+    let chosen = device.flatMap { d in ids.first { uid($0) == d || String($0) == d } }
+    let id = chosen ?? get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
+    return [kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE].contains(
+      get(id, kAudioDevicePropertyTransportType, UInt32(0)))
+  }
   static func uid(_ id: AudioDeviceID) -> String? {
     get(id, kAudioDevicePropertyDeviceUID, Optional<Unmanaged<CFString>>.none)?.takeRetainedValue()
       as String?
@@ -203,6 +209,38 @@ private final class OpenFile: Sendable {
   }
 }
 final class Busy: Sendable { let count = Atomic<Int>(0) }
+// ARQUITECTURA: con el micro en espera el audio solo vive en este anillo de 0,3 s, en memoria.
+final class Feed: Sendable {
+  struct State {
+    var sink: RecorderSink?
+    var ring = [Float]()
+    var alive = 0.0
+  }
+  static let keep = 4800
+  private let state = Mutex(State())
+  var alive: Double { state.withLock { $0.alive } }
+  func push(_ x: [Float]) throws -> Bool {
+    try state.withLock { s in
+      s.alive = ProcessInfo.processInfo.systemUptime
+      if let sink = s.sink {
+        try x.withUnsafeBytes { try sink.append($0) }
+        return true
+      }
+      s.ring.append(contentsOf: x)
+      if s.ring.count > Self.keep { s.ring.removeFirst(s.ring.count - Self.keep) }
+      return false
+    }
+  }
+  func attach(_ sink: RecorderSink, preroll: Bool) throws -> [Float] {
+    try state.withLock { s in
+      let ring = preroll ? s.ring : []
+      s.ring = []
+      if !ring.isEmpty { try ring.withUnsafeBytes { try sink.append($0) } }
+      s.sink = sink
+      return ring
+    }
+  }
+}
 actor Capture {
   nonisolated let meter: Meter
   nonisolated let opened = Atomic<Double>(0)
@@ -233,12 +271,25 @@ actor Capture {
   private var wanted: String?
   private var revision = 0
   private let busy = Busy()
+  private let feed = Feed()
+  private var standby: (device: String?, system: AudioDeviceID, since: Double)?
 
   nonisolated var real: Bool { substitute == nil }
-  // ARQUITECTURA: el motor queda montado con el micro elegido y sin arrancar; abrir solo lo arranca.
-  func prepare(_ device: String?) {
+  // ARQUITECTURA: el motor queda montado con el micro elegido; en espera además queda arrancado.
+  func prepare(_ device: String?, hot: Bool = false) {
     guard substitute == nil, !tapping, !stopped.load(ordering: .relaxed) else { return }
     let system = Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
+    if hot, !Devices.bluetooth(device) {
+      do {
+        wanted = device
+        try connect(device)
+        standby = (device, system, ProcessInfo.processInfo.systemUptime)
+        return
+      } catch {
+        detach()
+        engine = AVAudioEngine()
+      }
+    }
     do {
       try Devices.select(device, try GorrionSeguro.entrada(engine))
       warm = (device, system)
@@ -256,9 +307,30 @@ actor Capture {
       let file = OpenFile(try FileHandle(forWritingTo: url))
       handle = file
       sink = RecorderSink.direct { raw, offset in try file.write(raw, at: offset) }
+      let sink = sink
       if let ready { for await _ in ready {} }
       try Task.checkCancellation()
-      try await reconnect(settings.microphoneID, opening: true)
+      let now = ProcessInfo.processInfo.systemUptime
+      let waiting = standby
+      standby = nil
+      if let sink, let waiting, tapping, waiting.device == settings.microphoneID,
+        waiting.system == Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0)),
+        now - feed.alive < 0.35 || now - waiting.since < 0.6
+      {
+        // CRÍTICO: el anillo se vuelca al archivo antes de admitir bloques nuevos, bajo el mismo cerrojo.
+        let before = try feed.attach(sink, preroll: now - feed.alive < 0.35)
+        wanted = settings.microphoneID
+        opened.store(now, ordering: .releasing)
+        if !before.isEmpty {
+          heartbeat.store(now, ordering: .releasing)
+          meter.push(vDSP.rootMeanSquare(before))
+        }
+        mark("en espera")
+      } else {
+        if let sink { _ = try feed.attach(sink, preroll: false) }
+        try await reconnect(settings.microphoneID, opening: true)
+        mark("conectado")
+      }
       try Task.checkCancellation()
     } catch {
       fondo?.end(session)
@@ -305,6 +377,11 @@ actor Capture {
           detach()
           throw Devices.failure(error)
         }
+        if standby != nil, attempts >= 8 {
+          detach()
+          standby = nil
+          return
+        }
         i = (i + 1) % 4
         try await Task.sleep(for: .milliseconds(quick ? 120 : 500))
         quick = false
@@ -312,8 +389,8 @@ actor Capture {
     }
   }
   func connect(_ device: String?) throws {
-    guard let sink else { return }
     if let substitute {
+      guard let sink else { return }
       try substitute(device, sink)
       return
     }
@@ -334,7 +411,7 @@ actor Capture {
     let format = try Devices.format(node)
     let meter = meter
     let converter = converter
-    let failed = failure
+    let feed = feed
     let busy = busy
     let block: @Sendable (AVAudioPCMBuffer, AVAudioTime) -> Void = { [weak self] buffer, _ in
       busy.count.add(1, ordering: .acquiringAndReleasing)
@@ -350,8 +427,8 @@ actor Capture {
         x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
       }
       guard !x.isEmpty else { return }
-      do { try x.withUnsafeBytes { try sink.append($0) } } catch {
-        Task { @MainActor in failed?(error) }
+      do { guard try feed.push(x) else { return } } catch {
+        Task { await self.awaitFailure(error) }
         return
       }
       self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)

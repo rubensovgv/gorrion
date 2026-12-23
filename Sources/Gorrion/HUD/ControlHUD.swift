@@ -78,7 +78,10 @@ final class ControlHUD {
         ajustarTamano()
         let fase = modelo.phase
         if modelo.settings.sounds {
-            if case .recording = fase, !grababa { inicio.suena(modelo.settings, salida: modelo.outputFactor) }
+            if case .recording = fase, !grababa {
+                Logger(subsystem: "com.sovgv.gorrion", category: "tiempos").notice("panel")
+                inicio.suena(modelo.settings, salida: modelo.outputFactor)
+            }
             if grababa, case .transcribing = fase { despedir() }
         }
         fasePrevia = fase

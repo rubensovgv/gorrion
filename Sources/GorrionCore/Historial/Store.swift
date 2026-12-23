@@ -6,6 +6,10 @@ func report(_ operation: StaticString, _ error: Error) {
   Logger(subsystem: "com.sovgv.gorrion", category: "motor").error(
     "\(String(describing:operation),privacy:.public) \((error as NSError).code,privacy:.public)")
 }
+func mark(_ step: StaticString) {
+  Logger(subsystem: "com.sovgv.gorrion", category: "tiempos").notice(
+    "\(String(describing:step),privacy:.public)")
+}
 func message(_ error: Error) -> String {
   if let failure = error as? Failure { return failure.localizedDescription }
   if error is URLError { return t("Sin conexión", "No connection") }

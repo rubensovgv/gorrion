@@ -46,10 +46,16 @@ final class Sonido {
     func suena(_ ajustes: AppSettings, salida: Float = 1) {
         guard salida > 0 else { return }
         preparar(ajustes.soundName)
-        toma?.stop()
-        toma?.volume = min(1, Self.ganancia(ajustes.soundVolume) / salida)
-        toma?.play()
+        let volumen = min(1, Self.ganancia(ajustes.soundVolume) / salida)
+        // CRÍTICO: arrancar la salida tarda décimas con auriculares Bluetooth; en el hilo principal congela el panel.
+        let toma = toma
+        Self.cola.async {
+            toma?.stop()
+            toma?.volume = volumen
+            toma?.play()
+        }
     }
+    private static let cola = DispatchQueue(label: "Gorrion.sonido", qos: .userInteractive)
 }
 
 @MainActor

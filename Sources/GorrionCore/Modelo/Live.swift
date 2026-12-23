@@ -42,6 +42,11 @@ import ServiceManagement
       }
       if oldValue.historyLimit != settings.historyLimit { saveHistory() }
       if oldValue.microphoneID != settings.microphoneID, testingMicrophone { connectTrial() }
+      if oldValue.microphoneID != settings.microphoneID
+        || oldValue.alwaysReady != settings.alwaysReady
+      {
+        rearm()
+      }
       if oldValue.microphoneID != settings.microphoneID, active != nil {
         let input = capture
         let uid = settings.microphoneID
@@ -81,6 +86,22 @@ import ServiceManagement
   @ObservationIgnored var simulateInput: (@Sendable (Capture, URL) async throws -> Void)?
   @ObservationIgnored var pipeline: Pipeline
   @ObservationIgnored var pressure: (any DispatchSourceMemoryPressure)?
+  // ARQUITECTURA: sin dictado en marcha, la captura en reposo se rehace con el micro y el modo vigentes.
+  func rearm() {
+    guard active == nil, phase != .starting, capture.real, simulateInput == nil, warmInput == nil,
+      microphonePermission == .granted
+    else { return }
+    let old = capture
+    let next = Capture(meter: voiceMeter, fondo: fondo)
+    let uid = settings.microphoneID
+    let hot = settings.alwaysReady
+    old.stopped.store(true, ordering: .relaxed)
+    capture = next
+    Task {
+      await old.stop()
+      await next.prepare(uid, hot: hot)
+    }
+  }
   @ObservationIgnored var preloading: Task<Void, Never>?
   @ObservationIgnored var draining: Capture?
   func preload() {
@@ -191,14 +212,20 @@ import ServiceManagement
     register()
     wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
       forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
-    ) { [weak self] _ in Task { @MainActor in self?.register() } }
+    ) { [weak self] _ in
+      Task { @MainActor in
+        self?.register()
+        self?.rearm()
+      }
+    }
     if microphonePermission == .granted {
       if let warmInput {
         warmInput()
       } else {
         let c = capture
         let uid = settings.microphoneID
-        Task { await c.prepare(uid) }
+        let hot = settings.alwaysReady
+        Task { await c.prepare(uid, hot: hot) }
       }
     }
     dayObserver = NotificationCenter.default.addObserver(

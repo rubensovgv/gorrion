@@ -16,6 +16,7 @@ extension LiveGorrion {
   }
   func begin(_ mode: RecordingMode) {
     guard active == nil, phase != .starting else { return }
+    mark("tecla")
     stopTrial()
     idleRelease?.cancel()
     preload()
@@ -86,7 +87,7 @@ extension LiveGorrion {
         var lastCheck = start
         while !Task.isCancelled, active?.id == entry.id {
           try? await Task.sleep(
-            for: .milliseconds(phase == .starting ? 40 : 250), tolerance: .milliseconds(phase == .starting ? 0 : 50))
+            for: .milliseconds(phase == .starting ? 10 : 250), tolerance: .milliseconds(phase == .starting ? 0 : 50))
           guard !Task.isCancelled, active?.id == entry.id else { return }
           let now = ProcessInfo.processInfo.systemUptime
           let beat = input.heartbeat.load(ordering: .acquiring)
@@ -95,6 +96,7 @@ extension LiveGorrion {
           if beat > 0, firstBeat == nil { firstBeat = beat }
           if let firstBeat, phase == .starting, signal > 0 || now - firstBeat >= 1.5 {
             phase = .recording(since: .now, mode: mode)
+            mark("grabando")
           }
           if pendingFinish, beat > 0 { finish() }
           if signal > opened && now - signal < 1 {
@@ -210,10 +212,11 @@ extension LiveGorrion {
     if input.real, simulateInput == nil, warmInput == nil {
       let following = Capture(meter: voiceMeter, fondo: fondo)
       let uid = settings.microphoneID
+      let hot = settings.alwaysReady
       capture = following
       Task {
         await closing.value
-        await following.prepare(uid)
+        await following.prepare(uid, hot: hot)
       }
     }
 

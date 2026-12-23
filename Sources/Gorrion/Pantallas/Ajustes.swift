@@ -25,6 +25,9 @@ struct PantallaAjustes: View {
                             .buttonStyle(EstiloLCD()).fixedSize()
                     }
                 }
+                Fila(titulo: t("Micro siempre listo", "Mic always ready")) {
+                    InterruptorLCD(activo: valor(\.alwaysReady), etiqueta: t("Micro siempre listo", "Mic always ready"))
+                }
                 Fila(titulo: t("Idioma en que dictas", "Dictation language")) {
                     SelectorLCD(etiqueta: t("Idioma en que dictas", "Dictation language"), opciones: [("es", t("Español", "Spanish")), ("en", t("Inglés", "English")), ("it", t("Italiano", "Italian")), ("pt", t("Portugués", "Portuguese")), ("fr", t("Francés", "French")), ("de", t("Alemán", "German")), (nil, t("Detectar solo", "Detect automatically"))], valor: valor(\.language))
                 }

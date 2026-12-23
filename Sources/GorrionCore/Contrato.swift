@@ -166,6 +166,7 @@ public struct AppSettings: Codable, Equatable, Sendable {
     public var fallbackEngine: EngineID? = nil
     public var language: String? = "es"
     public var microphoneID: String? = nil
+    public var alwaysReady = false
     public var autoPaste = true
     public var removeFillers = true
     public var trailingSpace = false
