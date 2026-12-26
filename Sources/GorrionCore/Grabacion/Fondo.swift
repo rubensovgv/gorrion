@@ -3,12 +3,14 @@ import Synchronization
 
 private struct Level: Codable {
   let original: Float?
+  var balance: Float?
   var expected: Float?
   var floor: Float?
   var muted = false
-  init(_ output: OutputState, original known: Float? = nil) {
+  init(_ output: OutputState, original known: Float? = nil, balance stereo: Float? = nil) {
     expected = output.adjustable ? output.volume : nil
     original = known ?? expected
+    balance = stereo ?? output.balance
   }
   func matches(_ value: Float?) -> Bool {
     guard let value, let expected else { return true }
@@ -25,13 +27,16 @@ private struct Level: Codable {
 
 private struct Recent {
   let original: Float
+  let balance: Float?
   let lowered: Float
+  let rate: Double
   let inputRate: Double
   let unseen: Bool
   let until = ContinuousClock.now + .seconds(10)
   func left(_ s: OutputState) -> Bool {
     guard let v = s.volume, s.adjustable,
-      ContinuousClock.now < until || (unseen && s.inputRate != inputRate)
+      ContinuousClock.now < until
+        || (unseen && (s.rate != rate || s.inputRate != inputRate))
     else { return false }
     return abs(v - lowered) < 0.004 && original - lowered > 0.01
   }
@@ -40,6 +45,7 @@ private struct Recent {
 private struct SavedOutput: Codable {
   var rate: Double
   var inputRate: Double
+  var callRate: Double?
   let microphone: String?
   var music: Level
   var call: Level?
@@ -49,8 +55,11 @@ private struct SavedOutput: Codable {
     get { inCall ? call ?? music : music }
     set { if inCall { call = newValue } else { music = newValue } }
   }
+  // CRÍTICO: si la salida cambió de frecuencia al entrar en llamada, al volver a su frecuencia ya
+  // está en música aunque la entrada Bluetooth conserve la frecuencia de llamada.
   func changed(_ s: OutputState) -> Bool {
-    (s.rate > 0 && rate > 0 && s.rate != rate)
+    if callRate != nil { return s.rate > 0 && rate > 0 && s.rate != rate }
+    return (s.rate > 0 && rate > 0 && s.rate != rate)
       || (s.inputRate > 0 && inputRate > 0 && s.inputRate != inputRate)
   }
 }
@@ -152,7 +161,8 @@ final class Fondo: @unchecked Sendable {
       }
       if !ignored, s.bluetooth, let record = saved[s.uid], let v = record.music.original {
         recent[s.uid] = Recent(
-          original: v, lowered: mode == .mute ? 0 : v * Self.lowered, inputRate: s.inputRate,
+          original: v, balance: record.music.balance, lowered: mode == .mute ? 0 : v * Self.lowered,
+          rate: s.rate, inputRate: s.inputRate,
           unseen: s.own && (record.call == nil || record.inferred))
       }
       deadline = .now + .milliseconds(1500)
@@ -222,7 +232,8 @@ final class Fondo: @unchecked Sendable {
       guard let s = audio.read(uid, microphone: nil), r.left(s) else { continue }
       if s.muted, r.lowered == 0 { _ = audio.mute(false, on: s.id) }
       _ = audio.volume(r.original, on: s.id)
-      if s.inputRate != r.inputRate { recent[uid] = nil }
+      if let b = r.balance { _ = audio.balance(b, on: s.id) }
+      if s.rate != r.rate || s.inputRate != r.inputRate { recent[uid] = nil }
     }
   }
 
@@ -304,6 +315,7 @@ final class Fondo: @unchecked Sendable {
     listen(s)
     if saved[s.uid] == nil {
       let known = recent[s.uid].flatMap { $0.left(s) ? $0.original : nil }
+      let stereo = recent[s.uid].flatMap { $0.left(s) ? $0.balance : nil }
       guard !s.muted, s.volume != 0 || known != nil,
         (s.adjustable && s.volume != nil) || (mode == .mute && s.canMute)
       else {
@@ -313,7 +325,7 @@ final class Fondo: @unchecked Sendable {
       }
       saved[s.uid] = SavedOutput(
         rate: s.rate, inputRate: s.inputRate,
-        microphone: microphone, music: Level(s, original: known))
+        microphone: microphone, music: Level(s, original: known, balance: stereo))
     } else if !reconcile(s) {
       gate?.finish()
       return
@@ -363,6 +375,9 @@ final class Fondo: @unchecked Sendable {
       record.inputRate = s.inputRate
       record.inferred = false
     }
+    if s.rate > 0, record.rate > 0, s.rate != record.rate {
+      record.callRate = s.rate
+    }
     let switched = record.changed(s)
     if switched { record.inferred = false }
     let opening =
@@ -405,7 +420,11 @@ final class Fondo: @unchecked Sendable {
     factor.store(1, ordering: .relaxed)
     if let level = saved[s.uid]?.level {
       if level.muted && s.muted { setMute(false, s) }
-      if level.matches(s.volume), let v = level.original { _ = write(v, s) }
+      if level.matches(s.volume), let v = level.original {
+        _ = write(v, s)
+      } else if let b = level.balance {
+        _ = audio.balance(b, on: s.id)
+      }
     }
     if saved[s.uid]?.inCall == true {
       saved[s.uid]?.call = Level(s)
@@ -452,6 +471,7 @@ final class Fondo: @unchecked Sendable {
       report("output volume", Store.failure)
       return false
     }
+    if let b = level.balance { _ = audio.balance(b, on: s.id) }
     return true
   }
 
@@ -561,6 +581,7 @@ final class Fondo: @unchecked Sendable {
     }
     if let v = level.original, level.matches(s.volume) || (recovery && level.touched(s.volume)) {
       guard audio.volume(v, on: s.id) else { return }
+      if let b = level.balance { _ = audio.balance(b, on: s.id) }
     }
     if inCall {
       saved[uid]?.call?.muted = false

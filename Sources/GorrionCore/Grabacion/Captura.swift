@@ -287,17 +287,21 @@ actor Capture {
   private var handle: OpenFile?
   private var converter = AudioConverter(sampleRate: 16000)
   private var observer: NSObjectProtocol?
-  private var tapping = false
-  private var bluetooth = false
+  var tapping = false
+  var attached = false
+  var bluetooth = false
   private var warm: (device: String?, system: AudioDeviceID)?
   private var wanted: String?
   private var revision = 0
   private let busy = Busy()
   private let feed = Feed()
   private var standby: (device: String?, system: AudioDeviceID, chosen: AudioDeviceID?)?
+  private var delayedDetach: Task<Void, Never>?
   private var exhausted = false
   private var opening = false
   private var connected = false
+  var engineID: ObjectIdentifier { ObjectIdentifier(engine) }
+  var bluetoothDelay: Duration = .milliseconds(350)
 
   nonisolated var real: Bool { substitute == nil }
   // ARQUITECTURA: el motor queda montado con el micro elegido; en espera además queda arrancado.
@@ -306,7 +310,9 @@ actor Capture {
       !stopped.load(ordering: .relaxed)
     else { return }
     let system = Devices.get(1, kAudioHardwarePropertyDefaultInputDevice, UInt32(0))
-    if hot, !Devices.bluetooth(device) {
+    // ARQUITECTURA: tocar inputNode con micro Bluetooth puede retener el perfil de llamada.
+    if Devices.bluetooth(device) { return }
+    if hot {
       do {
         wanted = device
         try connect(device)
@@ -415,9 +421,6 @@ actor Capture {
       // ARQUITECTURA: en espera no se arranca un micro Bluetooth; dejaría los auriculares en modo llamada.
       if standby != nil, !opening, Devices.bluetooth(target) {
         standby = nil
-        if let node = try? GorrionSeguro.entrada(engine), (try? Devices.select(wanted, node)) != nil {
-          warm = (wanted, system)
-        }
         return
       }
       do {
@@ -494,6 +497,7 @@ actor Capture {
     }
     try GorrionSeguro.tap(node, marcos: 1024, formato: format, bloque: block)
     tapping = true
+    attached = true
     try GorrionSeguro.arrancar(engine)
     connected = true
     observer = NotificationCenter.default.addObserver(
@@ -510,9 +514,13 @@ actor Capture {
     do { try await reconnect(device) } catch { await failure?(error) }
   }
   func untap() {
-    if tapping, let node = try? GorrionSeguro.entrada(engine) { try? GorrionSeguro.quitarTap(node) }
+    if substitute == nil, tapping, let node = try? GorrionSeguro.entrada(engine) {
+      try? GorrionSeguro.quitarTap(node)
+    }
   }
   func detach() {
+    delayedDetach?.cancel()
+    delayedDetach = nil
     if let observer {
       NotificationCenter.default.removeObserver(observer)
       self.observer = nil
@@ -522,8 +530,10 @@ actor Capture {
     engine.stop()
     untap()
     connected = false
-    if tapping {
+    if tapping || attached || stopped.load(ordering: .relaxed) {
       tapping = false
+      attached = false
+      warm = nil
       engine = AVAudioEngine()
     }
   }
@@ -537,8 +547,10 @@ actor Capture {
     if bluetooth && tapping {
       untap()
       tapping = false
-      Task {
-        try? await Task.sleep(for: .milliseconds(350))
+      let delay = bluetoothDelay
+      delayedDetach = Task {
+        try? await Task.sleep(for: delay)
+        guard !Task.isCancelled else { return }
         detach()
       }
     } else {

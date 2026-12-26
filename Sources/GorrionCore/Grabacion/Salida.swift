@@ -12,6 +12,7 @@ struct OutputState: Sendable {
   var running: Bool
   var volume: Float?
   var adjustable: Bool
+  var balance: Float? = nil
   var muted: Bool
   var canMute: Bool
   var own = true
@@ -21,6 +22,7 @@ struct OutputState: Sendable {
 protocol AudioOutput: Sendable {
   func read(_ uid: String?, microphone: String?) -> OutputState?
   func volume(_ value: Float, on id: UInt32) -> Bool
+  func balance(_ value: Float, on id: UInt32) -> Bool
   func mute(_ value: Bool, on id: UInt32) -> Bool
   func observe(_ states: [OutputState]?, change: @escaping @Sendable () -> Void)
 }
@@ -28,6 +30,7 @@ protocol AudioOutput: Sendable {
 // ARQUITECTURA: Fondo serializa todas las operaciones, incluido el alta y baja de listeners.
 final class MacOutput: AudioOutput, @unchecked Sendable {
   private let level = kAudioHardwareServiceDeviceProperty_VirtualMainVolume
+  private let stereo = kAudioHardwareServiceDeviceProperty_VirtualMainBalance
   private let silence = kAudioDevicePropertyMute
   private let scope = kAudioDevicePropertyScopeOutput
   private var listeners = [() -> Void]()
@@ -35,7 +38,8 @@ final class MacOutput: AudioOutput, @unchecked Sendable {
   private func address(_ key: UInt32) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(
       mSelector: key,
-      mScope: key == level || key == silence ? scope : kAudioObjectPropertyScopeGlobal, mElement: 0)
+      mScope: key == level || key == stereo || key == silence
+        ? scope : kAudioObjectPropertyScopeGlobal, mElement: 0)
   }
   private func writable(_ id: UInt32, _ key: UInt32) -> Bool {
     var a = address(key)
@@ -72,6 +76,7 @@ final class MacOutput: AudioOutput, @unchecked Sendable {
       own = input != 0 && input == candidate
     }
     let v = Devices.get(id, level, Float(-1), scope: scope)
+    let b = Devices.get(id, stereo, Float(-1), scope: scope)
     let m = Devices.get(id, silence, UInt32.max, scope: scope)
     return OutputState(
       uid: name, id: id, rate: Devices.get(id, kAudioDevicePropertyNominalSampleRate, 0.0),
@@ -80,12 +85,22 @@ final class MacOutput: AudioOutput, @unchecked Sendable {
       bluetooth: input != 0,
       running: Devices.get(id, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0,
       volume: (0...1).contains(v) ? v : nil, adjustable: writable(id, level),
+      balance: (0...1).contains(b) && writable(id, stereo) ? b : nil,
       muted: m == 1, canMute: m != .max && writable(id, silence), own: own,
       busy: input != 0
         && Devices.get(input, kAudioDevicePropertyDeviceIsRunningSomewhere, UInt32(0)) != 0)
   }
   func volume(_ value: Float, on id: UInt32) -> Bool {
     var a = address(level)
+    var v = value
+    return AudioObjectSetPropertyData(id, &a, 0, nil, 4, &v) == noErr
+  }
+  // CRÍTICO: escribir VirtualMainVolume en rampa sobre Bluetooth puede desviar el balance L/R en CoreAudio.
+  func balance(_ value: Float, on id: UInt32) -> Bool {
+    let current = Devices.get(id, stereo, Float(-1), scope: scope)
+    guard (0...1).contains(current), writable(id, stereo) else { return true }
+    if abs(current - value) <= 0.001 { return true }
+    var a = address(stereo)
     var v = value
     return AudioObjectSetPropertyData(id, &a, 0, nil, 4, &v) == noErr
   }

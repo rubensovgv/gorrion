@@ -12,6 +12,7 @@ private final class FakeOutput: AudioOutput {
     var old: OutputState?
     var change: (@Sendable () -> Void)?
     var levels = [Float]()
+    var drift: Float?
     var reads = 0
   }
   let state = Mutex(State())
@@ -39,9 +40,21 @@ private final class FakeOutput: AudioOutput {
       if id == $0.output.id {
         guard $0.output.adjustable else { return false }
         $0.output.volume = value
+        if let drift = $0.drift, $0.output.balance != nil { $0.output.balance = drift }
         $0.levels.append(value)
       } else {
         $0.old?.volume = value
+        if let drift = $0.drift, $0.old?.balance != nil { $0.old?.balance = drift }
+      }
+      return true
+    }
+  }
+  func balance(_ value: Float, on id: UInt32) -> Bool {
+    state.withLock {
+      if id == $0.output.id {
+        if $0.output.balance != nil { $0.output.balance = value }
+      } else if $0.old?.balance != nil {
+        $0.old?.balance = value
       }
       return true
     }
@@ -562,4 +575,94 @@ private func enLlamada(_ a: FakeOutput, _ f: Fondo, _ id: UUID = UUID()) async t
   }
   await f.restored()
   #expect(a.output.volume == 0.375 && !a.output.muted && !a.file)
+}
+
+@Test(arguments: [false, true]) func fondoSalidaVuelveConEntradaFija(_ tarde: Bool) async throws {
+  let a = try FakeOutput()
+  a.update {
+    $0.rate = 48000
+    $0.inputRate = 48000
+    $0.volume = 0.25
+    $0.balance = 0.5
+  }
+  let f = Fondo(a.root, a)
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  try await eventually { a.output.muted }
+  a.update {
+    $0.rate = 24000
+    $0.inputRate = 24000
+    $0.volume = 0.13
+    $0.balance = nil
+    $0.muted = false
+  }
+  try await eventually { abs((a.output.volume ?? 1) - 0.13 * 0.35) < 0.001 }
+  f.end(id)
+  if tarde {
+    await f.restored()
+    #expect(a.file)
+    a.update {
+      $0.rate = 48000
+      $0.inputRate = 24000
+      $0.volume = 0.25 * 0.35
+      $0.balance = 0.1
+      $0.muted = false
+    }
+    try await eventually { a.output.volume == 0.25 && a.output.balance == 0.5 && !a.file }
+  } else {
+    try await eventually { abs((a.output.volume ?? 0) - 0.13) < 0.001 && a.output.muted }
+    a.update {
+      $0.rate = 48000
+      $0.inputRate = 24000
+      $0.volume = 0.25 * 0.35
+      $0.balance = 0.5
+      $0.muted = false
+    }
+    await f.restored()
+    #expect(a.output.volume == 0.25 && a.output.balance == 0.5 && !a.output.muted && !a.file)
+  }
+  f.shutdown()
+}
+
+@Test(arguments: [Float(0.5), Float(0.65)]) func fondoConservaBalance(_ inicial: Float) async throws
+{
+  let a = try FakeOutput()
+  a.state.withLock {
+    $0.output.balance = inicial
+    $0.drift = 0.1
+  }
+  let f = a.controller()
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  #expect(a.output.balance == inicial)
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.375 && a.output.balance == inicial && !a.file)
+}
+
+private extension Capture {
+  func activarBluetoothPrueba(_ delay: Duration) {
+    bluetooth = true
+    tapping = true
+    attached = true
+    bluetoothDelay = delay
+  }
+}
+
+@Test func capturaSueltaMotorBluetooth() async throws {
+  let c = Capture { _, _ in }
+  await c.activarBluetoothPrueba(.milliseconds(25))
+  let before = await c.engineID
+  await c.stop()
+  for _ in 0..<200 {
+    if await c.engineID != before { break }
+    try await Task.sleep(for: .milliseconds(5))
+  }
+  #expect(await c.engineID != before)
+  let early = Capture { _, _ in }
+  await early.activarBluetoothPrueba(.seconds(5))
+  let earlyBefore = await early.engineID
+  await early.stop()
+  await early.detach()
+  #expect(await early.engineID != earlyBefore)
 }
