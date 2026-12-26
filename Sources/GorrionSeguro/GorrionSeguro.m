@@ -17,14 +17,6 @@ static NSError *GorrionError(NSException *excepcion) {
   }
 
 @implementation GorrionSeguro
-+ (AVAudioInputNode *)entrada:(AVAudioEngine *)motor error:(NSError **)error {
-  @try {
-    return motor.inputNode;
-  } @catch (NSException *excepcion) {
-    if (error) *error = GorrionError(excepcion);
-    return nil;
-  }
-}
 + (AVAudioMixerNode *)mezclador:(AVAudioEngine *)motor error:(NSError **)error {
   @try {
     return motor.mainMixerNode;

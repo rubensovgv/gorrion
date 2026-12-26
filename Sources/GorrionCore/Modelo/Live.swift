@@ -8,7 +8,8 @@ import ServiceManagement
   public internal(set) var phase: DictationPhase = .idle
   public internal(set) var notice: Notice? { didSet { noticeID += 1 } }
   public internal(set) var noticeID = 0
-  public var meter: any AudioMeter { capture.meter }
+  // ARQUITECTURA: la prueba de micrófono tiene su propio medidor; nada de ella llega al del dictado.
+  public var meter: any AudioMeter { testingMicrophone ? trialMeter : capture.meter }
   public internal(set) var history = [HistoryEntry]()
   public internal(set) var retranscribing = Set<UUID>()
   public internal(set) var playingEntry: UUID?
@@ -41,7 +42,7 @@ import ServiceManagement
         }
       }
       if oldValue.historyLimit != settings.historyLimit { saveHistory() }
-      if oldValue.microphoneID != settings.microphoneID, testingMicrophone { connectTrial() }
+      if oldValue.microphoneID != settings.microphoneID { restartTrial() }
       if oldValue.microphoneID != settings.microphoneID
         || oldValue.alwaysReady != settings.alwaysReady
       {
@@ -109,6 +110,22 @@ import ServiceManagement
     }
   }
   @ObservationIgnored var arming: Task<Void, Never>?
+  @ObservationIgnored var vigia: Vigia?
+  @ObservationIgnored var settling: Task<Void, Never>?
+  // ARQUITECTURA: cuando aparece o desaparece un micro, o cambia el del sistema, la lista se pone
+  // al día y la captura en reposo se rehace con lo que hay ahora.
+  func devicesChanged() {
+    settling?.cancel()
+    settling = Task {
+      try? await Task.sleep(for: .milliseconds(400))
+      guard !Task.isCancelled, running else { return }
+      microphones = Devices.inputs
+      let input = capture
+      await arming?.value
+      let fits = await input.fits(settings.microphoneID, hot: settings.alwaysReady)
+      if !Task.isCancelled, !fits, input === capture, !testingMicrophone { rearm() }
+    }
+  }
   @ObservationIgnored var preloading: Task<Void, Never>?
   @ObservationIgnored var draining: Capture?
   func preload() {
@@ -131,6 +148,9 @@ import ServiceManagement
   @ObservationIgnored var trial: MicrophoneTrial?
   @ObservationIgnored var trialTask: Task<Void, Never>?
   let voiceMeter = Meter()
+  let trialMeter = Meter()
+  @ObservationIgnored var reviving = false
+  @ObservationIgnored var startLimit: Task<Void, Never>?
   @ObservationIgnored lazy var capture = Capture(meter: voiceMeter, fondo: fondo)
   @ObservationIgnored var activity: NSObjectProtocol?
   @ObservationIgnored var opening: Task<Void, Never>?
@@ -241,14 +261,10 @@ import ServiceManagement
       }
     }
     if microphonePermission == .granted {
-      if let warmInput {
-        warmInput()
-      } else {
-        let c = capture
-        let uid = settings.microphoneID
-        let hot = settings.alwaysReady
-        Task { await c.prepare(uid, hot: hot) }
-      }
+      if let warmInput { warmInput() } else { arm(capture, after: Task {}) }
+    }
+    if fondo != nil {
+      vigia = Vigia { [weak self] in Task { @MainActor in self?.devicesChanged() } }
     }
     dayObserver = NotificationCenter.default.addObserver(
       forName: .NSCalendarDayChanged, object: nil, queue: .main
@@ -274,6 +290,8 @@ import ServiceManagement
   }
   public func shutdown() {
     stopTrial(rearm: false)
+    vigia = nil
+    settling?.cancel()
     advance?.cancel()
     pressure?.cancel()
     pressure = nil

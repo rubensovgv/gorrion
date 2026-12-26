@@ -126,6 +126,7 @@ final class MacOutput: AudioOutput, @unchecked Sendable {
     listen(1, kAudioHardwarePropertyDevices)
     for state in states {
       listen(state.id, level)
+      listen(state.id, stereo)
       listen(state.id, silence)
       listen(state.id, kAudioDevicePropertyNominalSampleRate)
       if state.input != 0 { listen(state.input, kAudioDevicePropertyNominalSampleRate) }

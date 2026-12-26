@@ -8,9 +8,14 @@ struct Job {
   var originID: String? = nil
   var cache: PrefixCache? = nil
   var closing: Task<Void, Never>? = nil
+  var settling: (@Sendable () -> Bool)? = nil
+  var cut: (@Sendable () -> Bool)? = nil
   var rescueEngine: EngineID? = nil
 }
 extension LiveGorrion {
+  static var unsaved: String {
+    t("No se pudo guardar el final del audio", "The end of the audio could not be saved")
+  }
   public func startOrStop() {
     if active != nil || phase == .starting { released() } else { begin(.toggle) }
   }
@@ -28,7 +33,9 @@ extension LiveGorrion {
     notice = nil
     let token = UUID()
     generation = token
-    watchdog = Task {
+    // CRÍTICO: el arranque tiene 12 s de límite en una tarea propia, pase lo que pase en la captura.
+    startLimit?.cancel()
+    startLimit = Task {
       try? await Task.sleep(for: .seconds(12))
       if !Task.isCancelled, generation == token, phase == .starting {
         failRecording(Failure(t("No se pudo iniciar la grabación", "Recording could not start")))
@@ -66,7 +73,9 @@ extension LiveGorrion {
           if let previous { await previous.detach() }
           await pending?.value
           try Task.checkCancellation()
-          try await input.start(url, options) { [weak self] error in
+          var current = options
+          current.microphoneID = settings.microphoneID
+          try await input.start(url, current) { [weak self] error in
             if self?.active?.id == entry.id { self?.failRecording(error) }
           }
         } catch { if active?.id == entry.id { failRecording(error) } }
@@ -80,12 +89,16 @@ extension LiveGorrion {
           await cache.process(file: url, pipeline: p, options: options, terms: dict)
         }
       }
+      // CRÍTICO: un micro Bluetooth entrega silencio digital un par de segundos mientras entra en
+      // modo llamada, y el del iPhone tarda en despertar; ahí los avisos esperan más.
+      let slow = input.real && simulateInput == nil && !Devices.standby(options.microphoneID)
       watchdog?.cancel()
       watchdog = Task {
         let start = ProcessInfo.processInfo.systemUptime
         var firstBeat: Double?
         var retries = 0
         var warned = false
+        var gapped = false
         var lastCheck = start
         while !Task.isCancelled, active?.id == entry.id {
           try? await Task.sleep(
@@ -96,7 +109,12 @@ extension LiveGorrion {
           let opened = input.opened.load(ordering: .acquiring)
           let signal = voiceMeter.nonzero.load(ordering: .acquiring)
           if beat > 0, firstBeat == nil { firstBeat = beat }
-          if let firstBeat, phase == .starting, signal > 0 || now - firstBeat >= 1.5 {
+          if !gapped, input.gaps.load(ordering: .relaxed) > 0 {
+            gapped = true
+            notice = .failed(
+              entryID: nil, message: t("Se ha perdido parte del audio", "Some audio was lost"))
+          }
+          if let firstBeat, phase == .starting, signal > 0 || now - firstBeat >= (slow ? 4 : 1.5) {
             phase = .recording(since: .now, mode: mode)
             mark("grabando")
           }
@@ -105,7 +123,9 @@ extension LiveGorrion {
             retries = 0
             if notice == .noMicrophoneSignal { notice = nil }
           }
-          if !warned, now - start > 2, beat == 0 || !voiceMeter.signal.load(ordering: .relaxed) {
+          if !warned, now - start > (slow ? 5 : 2),
+            beat == 0 || !voiceMeter.signal.load(ordering: .relaxed)
+          {
             notice = .noMicrophoneSignal
             warned = true
           }
@@ -121,10 +141,16 @@ extension LiveGorrion {
           let stalled = now - max(beat, opened, start) >= 5
           if silent || stalled {
             if notice != .noMicrophoneSignal { notice = .noMicrophoneSignal }
-            if stalled, opened > 0, simulateInput == nil {
+            // CRÍTICO: la reconexión va en otra tarea, de una en una; si el sistema no contesta,
+            // este vigilante sigue corriendo.
+            if stalled, opened > 0, simulateInput == nil, !reviving {
               let uid = retries % 2 == 0 ? settings.microphoneID : nil
               retries += 1
-              await input.changed(uid)
+              reviving = true
+              Task {
+                await input.changed(uid)
+                if generation == token { reviving = false }
+              }
             }
           }
         }
@@ -197,6 +223,8 @@ extension LiveGorrion {
   func end(_ status: EntryStatus, error: String? = nil) {
     generation = UUID()
     watchdog?.cancel()
+    startLimit?.cancel()
+    reviving = false
     guard var entry = active else {
       if phase == .starting { restorePhase() }
       scheduleRelease()
@@ -210,11 +238,27 @@ extension LiveGorrion {
     input.stopped.store(true, ordering: .relaxed)
     opening?.cancel()
     draining = input
+    input.unsettled.store(true, ordering: .releasing)
     let closing = Task { await input.stop() }
     if input.real, simulateInput == nil, warmInput == nil {
       let following = Capture(meter: voiceMeter, fondo: fondo)
       capture = following
       arm(following, after: closing)
+    }
+    // CRÍTICO: la toma no está escrita hasta que el disco ha admitido su cola; ese intento tiene su
+    // propio límite.
+    let unsaved = Self.unsaved
+    let written = Task {
+      await closing.value
+      while input.unsettled.load(ordering: .acquiring) {
+        try? await Task.sleep(for: .milliseconds(100))
+      }
+      guard input.unsaved.load(ordering: .acquiring) else { return }
+      notice = .failed(entryID: entry.id, message: unsaved)
+      if let i = history.firstIndex(where: { $0.id == entry.id }) {
+        history[i].errorMessage = unsaved
+        saveHistory()
+      }
     }
 
     let file = store.audio(entry.id)
@@ -222,9 +266,35 @@ extension LiveGorrion {
     entry.duration = duration(file)
     if entry.duration == 0 {
       updateCancel()
+      let base = entry
+      let origin = originID
+      let options = settings
+      // CRÍTICO: la cola de la toma se escribe al cerrar la captura. Si entonces hay audio, la toma
+      // entra en el historial como cualquier otra; solo se borra un archivo que se sabe vacío.
       Task {
-        await closing.value
-        if duration(file) == 0 { try? FileManager.default.removeItem(at: file) }
+        await written.value
+        guard let bytes = try? Audio.size(file) else { return }
+        guard bytes > 0 else {
+          try? FileManager.default.removeItem(at: file)
+          return
+        }
+        var late = base
+        late.duration = Double(bytes) / 64000
+        late.hasAudio = true
+        late.status = status
+        late.errorMessage = input.unsaved.load(ordering: .acquiring) ? unsaved : error
+        history.insert(late, at: 0)
+        if status == .pending {
+          queue.insert(
+            Job(
+              id: late.id, settings: options, deliver: true, originID: origin, cache: cached,
+              cut: { input.unsaved.load(ordering: .acquiring) }),
+            at: queue.firstIndex { !$0.deliver } ?? queue.endIndex)
+        }
+        saveHistory()
+        updateCancel()
+        if active == nil, phase != .starting { restorePhase() }
+        next()
       }
       restorePhase()
       next()
@@ -237,11 +307,12 @@ extension LiveGorrion {
       queue.insert(
         Job(
           id: entry.id, settings: settings, deliver: true, originID: originID, cache: cached,
-          closing: closing),
+          closing: written, settling: { input.unsettled.load(ordering: .acquiring) },
+          cut: { input.unsaved.load(ordering: .acquiring) }),
         at: queue.firstIndex { !$0.deliver } ?? queue.endIndex)
     }
     Task {
-      await closing.value
+      await written.value
       if let i = history.firstIndex(where: { $0.id == entry.id }) {
         history[i].duration = duration(file)
         saveHistory()
@@ -285,6 +356,7 @@ extension LiveGorrion {
     let url = store.audio(job.id)
     let dict = terms
     work = Task { [self] in
+      var job = job
       do {
         if let closing = job.closing {
           let (stream, out) = AsyncStream<Void>.makeStream()
@@ -299,15 +371,24 @@ extension LiveGorrion {
           for await _ in stream {}
           waiter.cancel()
           deadline.cancel()
+          // CRÍTICO: mientras el disco no haya admitido la cola de la toma no se transcribe; la
+          // espera tiene su propio límite por si la captura no llega a contestar.
+          for _ in 0..<350 where job.settling?() == true {
+            try await Task.sleep(for: .milliseconds(100))
+          }
+          // CRÍTICO: si se agota la espera y la toma sigue sin estar escrita, lo que salga no se
+          // da por completo.
+          if job.settling?() == true { job.cut = { true } }
         }
         try Task.checkCancellation()
         var processor = pipeline
         processor.cache = job.cache
+        let done = job
         processor.rescue = { [weak self] engine, reason in
-          await self?.showRescue(job, engine, reason)
+          await self?.showRescue(done, engine, reason)
         }
-        let result = try await processor.transcribe(url, settings: job.settings, terms: dict)
-        await complete(job, start, .success(result))
+        let result = try await processor.transcribe(url, settings: done.settings, terms: dict)
+        await complete(done, start, .success(result))
       } catch { await complete(job, start, .failure(error)) }
     }
   }
@@ -397,8 +478,11 @@ extension LiveGorrion {
       let fresh = history[i].text.isEmpty
       history[i].text = text
       history[i].engine = r.engine
-      history[i].status = r.review ? .needsReview : .done
-      history[i].errorMessage = nil
+      // CRÍTICO: si el final del audio no llegó al disco, el texto se entrega pero no como
+      // completo: queda para revisar y con el motivo.
+      let cut = job.cut?() == true
+      history[i].status = r.review || cut ? .needsReview : .done
+      history[i].errorMessage = cut ? Self.unsaved : nil
       if fresh {
         totals.add(history[i])
         for n in terms.indices where r.used.contains(terms[n].id) { terms[n].uses += 1 }
@@ -448,7 +532,7 @@ extension LiveGorrion {
     notice = .delivered(
       words: text.split(whereSeparator: { $0.isWhitespace }).count, pasted: outcome == .pegado,
       fallback: result.attemptedAPI ?? (result.engine != job.settings.engine ? result.engine : nil),
-      incomplete: result.review)
+      incomplete: result.review || job.cut?() == true)
     if outcome == .pegado, !pendingDeliveries.isEmpty {
       try? await Task.sleep(for: .milliseconds(500) - Delivery.pasteDelay)
     }

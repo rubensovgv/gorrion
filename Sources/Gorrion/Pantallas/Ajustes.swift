@@ -11,12 +11,15 @@ struct PantallaAjustes: View {
         Binding { modelo.settings[keyPath: k] } set: { var s = modelo.settings; s[keyPath: k] = $0; modelo.settings = s }
     }
 
+    private var ausente: Bool {
+        modelo.settings.microphoneID.map { id in !modelo.microphones.contains { $0.id == id } } ?? false
+    }
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 Grupo(titulo: t("Voz", "Voice"))
                 Fila(titulo: t("Micrófono", "Microphone")) {
-                    SelectorLCD(etiqueta: t("Micrófono", "Microphone"), opciones: [(nil, t("El del sistema", "System default"))] + modelo.microphones.map { (Optional($0.id), $0.name) }, valor: valor(\.microphoneID))
+                    SelectorLCD(etiqueta: t("Micrófono", "Microphone"), opciones: [(nil, t("El del sistema", "System default"))] + modelo.microphones.map { (Optional($0.id), $0.name) }, elegido: ausente ? t("No conectado", "Not connected") : nil, valor: valor(\.microphoneID))
                 }
                 Fila(titulo: t("Probar el micrófono", "Test microphone")) {
                     HStack(spacing: 16) {

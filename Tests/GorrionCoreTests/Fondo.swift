@@ -640,29 +640,91 @@ private func enLlamada(_ a: FakeOutput, _ f: Fondo, _ id: UUID = UUID()) async t
   #expect(a.output.volume == 0.375 && a.output.balance == inicial && !a.file)
 }
 
+private final class FuenteFalsa: Fuente {
+  let device: UInt32 = 0
+  let sana = true
+  let stops = Atomic<Int>(0)
+  let drains = Atomic<Int>(0)
+  func vaciar() { drains.add(1, ordering: .relaxed) }
+  func stop() { stops.add(1, ordering: .relaxed) }
+}
+
 private extension Capture {
-  func activarBluetoothPrueba(_ delay: Duration) {
+  func activarBluetoothPrueba(_ delay: Duration, _ fuente: FuenteFalsa) {
     bluetooth = true
-    tapping = true
-    attached = true
+    entrada = fuente
     bluetoothDelay = delay
   }
 }
 
-@Test func capturaSueltaMotorBluetooth() async throws {
+@Test func capturaSueltaMicroBluetooth() async throws {
   let c = Capture { _, _ in }
-  await c.activarBluetoothPrueba(.milliseconds(25))
-  let before = await c.engineID
+  let fuente = FuenteFalsa()
+  await c.activarBluetoothPrueba(.milliseconds(25), fuente)
   await c.stop()
-  for _ in 0..<200 {
-    if await c.engineID != before { break }
-    try await Task.sleep(for: .milliseconds(5))
-  }
-  #expect(await c.engineID != before)
+  let drained = fuente.drains.load(ordering: .relaxed)
+  let held = fuente.stops.load(ordering: .relaxed)
+  let shut = c.closed.load(ordering: .relaxed)
+  #expect(drained == 1 && held == 0 && shut)
+  try await eventually { fuente.stops.load(ordering: .relaxed) == 1 }
   let early = Capture { _, _ in }
-  await early.activarBluetoothPrueba(.seconds(5))
-  let earlyBefore = await early.engineID
+  let otra = FuenteFalsa()
+  await early.activarBluetoothPrueba(.seconds(5), otra)
   await early.stop()
   await early.detach()
-  #expect(await early.engineID != earlyBefore)
+  let released = otra.stops.load(ordering: .relaxed)
+  #expect(released == 1)
+  let cable = Capture { _, _ in }
+  let fija = FuenteFalsa()
+  await cable.activarBluetoothPrueba(.seconds(5), fija)
+  await cable.desactivarBluetoothPrueba()
+  await cable.stop()
+  let direct = fija.stops.load(ordering: .relaxed)
+  let done = cable.closed.load(ordering: .relaxed)
+  #expect(direct == 1 && done)
+}
+
+private extension Capture {
+  func desactivarBluetoothPrueba() { bluetooth = false }
+}
+
+@Test func fondoVigilaElBalanceAlTerminar() async throws {
+  let a = try FakeOutput()
+  a.state.withLock { $0.output.balance = 0.5 }
+  let f = a.controller()
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  f.end(id)
+  await f.restored()
+  #expect(a.output.volume == 0.375 && a.output.balance == 0.5 && !a.file)
+  a.update { $0.balance = 0.1 }
+  try await eventually { a.output.balance == 0.5 }
+  f.shutdown()
+}
+
+@Test func fondoNoDevuelveUnBalanceDeLlamada() async throws {
+  let a = try FakeOutput()
+  a.state.withLock {
+    $0.output.balance = 0.5
+    $0.output.volume = 0.375
+  }
+  try Data(
+    #"{"pods":{"inferred":false,"call":{"balance":0.1,"muted":false,"original":0.375,"expected":0.375},"callRate":48000,"music":{"floor":0.109375,"muted":false,"original":0.3125,"expected":0.17640533},"inCall":true,"inputRate":24000,"rate":24000}}"#
+      .utf8
+  ).write(to: a.root.appendingPathComponent("output.json"))
+  let f = a.controller()
+  await f.restored()
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(a.output.balance == 0.5)
+  a.update {
+    $0.rate = 24000
+    $0.balance = nil
+  }
+  a.update {
+    $0.rate = 48000
+    $0.balance = 0.5
+  }
+  try await Task.sleep(for: .milliseconds(50))
+  #expect(a.output.balance == 0.5)
+  f.shutdown()
 }

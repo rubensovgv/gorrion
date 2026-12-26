@@ -1,10 +1,10 @@
 #import <AVFAudio/AVFAudio.h>
 #import <Foundation/Foundation.h>
+#import "GorrionEntrada.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
 @interface GorrionSeguro : NSObject
-+ (nullable AVAudioInputNode *)entrada:(AVAudioEngine *)motor error:(NSError *_Nullable *_Nullable)error;
 + (nullable AVAudioMixerNode *)mezclador:(AVAudioEngine *)motor error:(NSError *_Nullable *_Nullable)error;
 + (BOOL)adjuntar:(AVAudioNode *)nodo a:(AVAudioEngine *)motor error:(NSError *_Nullable *_Nullable)error;
 + (BOOL)conectar:(AVAudioEngine *)motor

@@ -405,3 +405,52 @@ private final class Throttle: URLProtocol, @unchecked Sendable {
   #expect(corrected.text.contains("Klaviyo") && corrected.text.contains("Etxeberria"))
   await p.local.clear()
 }
+
+@Test @MainActor func finalSinGuardarSeEntregaComoIncompleto() async throws {
+  let root = temporaryRoot()
+  defer { try? FileManager.default.removeItem(at: root) }
+  let app = try LiveGorrion(directory: root)
+  let x = try speech(5)
+  let data = x.withUnsafeBytes { Data($0) }
+  app.microphonePermission = .granted
+  app.settings.engine = .whisperTurbo
+  app.settings.trailingSpace = false
+  let disco = Disco(false)
+  let box = Mutex<Capture?>(nil)
+  let input = Capture(meter: app.voiceMeter) { _, sink in
+    try sink.append(data)
+    box.withLock { $0 }?.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+    box.withLock { $0 }?.meter.push(0.1)
+    disco.roto.store(true, ordering: .relaxed)
+    try sink.append(Data(count: 6400))
+  }
+  await input.averiar(disco)
+  await input.intentos(1)
+  box.withLock { $0 = input }
+  app.capture = input
+  app.pipeline.override = { _, _ in "Esto es lo que llegó al disco." }
+  var copies = [String]()
+  app.sendCopy = {
+    copies.append($0)
+    return 1
+  }
+  app.delivery = .simulated(front: { 42 })
+  app.startOrStop()
+  for _ in 0..<200 where input.heartbeat.load(ordering: .acquiring) == 0 {
+    try await Task.sleep(for: .milliseconds(10))
+  }
+  app.startOrStop()
+  for _ in 0..<200 where copies.isEmpty {
+    try await Task.sleep(for: .milliseconds(50))
+  }
+  #expect(copies == ["Esto es lo que llegó al disco."])
+  #expect(app.history.first?.status == .needsReview)
+  #expect(app.history.first?.errorMessage == LiveGorrion.unsaved)
+  var incompleto = false
+  for _ in 0..<40 where !incompleto {
+    if case .delivered(_, _, _, let incomplete) = app.notice { incompleto = incomplete }
+    try await Task.sleep(for: .milliseconds(25))
+  }
+  #expect(incompleto)
+  app.shutdown()
+}
