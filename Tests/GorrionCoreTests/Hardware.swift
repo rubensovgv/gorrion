@@ -279,4 +279,37 @@ private func enMarcha(_ id: AudioDeviceID) -> Bool {
   }
   try await Task.sleep(for: .seconds(1))
 }
+
+@Test(.enabled(if: hardware?.contains("repetir") == true)) @MainActor func hwRepetir() async throws {
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("gorrion-hw-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let app = try LiveGorrion(directory: root)
+  app.permissions = { .granted }
+  app.readKey = { _ in nil }
+  app.configureKeys = { _, _ in [:] }
+  app.settings.microphoneID = ProcessInfo.processInfo.environment["GORRION_HW_MIC"]
+  app.start()
+  defer { app.shutdown() }
+  try await Task.sleep(for: .milliseconds(500))
+  for ronda in 0..<2 {
+    app.toggleMicrophoneTest()
+    try await Task.sleep(for: .milliseconds(2000))
+    await app.trial?.sinEscucha()
+    let muestras = await app.trial?.storage.samples.withLock { $0.count } ?? 0
+    let t0 = now()
+    app.toggleMicrophoneTest()
+    var pico: Float = 0
+    while app.testingMicrophone, now() - t0 < 12 {
+      pico = max(pico, app.trialMeter.level)
+      try await Task.sleep(for: .milliseconds(20))
+    }
+    line(String(format: "repetir %d: grabado=%.2f s  la prueba termina sola a los %.2f s de parar  nivel al reproducir=%.3f  avisos=%@ | %@",
+      ronda, Double(muestras) / 16000, now() - t0, pico, app.notice.map { "\($0)" } ?? "ninguno", rates()))
+    try await Task.sleep(for: .milliseconds(600))
+  }
+}
+}
+
+private extension MicrophoneTrial {
+  func sinEscucha() { direct = false }
 }

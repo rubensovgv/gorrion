@@ -20,7 +20,7 @@ actor MicrophoneTrial {
   private var monitors = [NSObjectProtocol]()
   private var vigia: Vigia?
   private var cut: Flag?
-  private var direct = false
+  var direct = false
   private var replaying = false
   private var closed = false
   private var restarts = 0
