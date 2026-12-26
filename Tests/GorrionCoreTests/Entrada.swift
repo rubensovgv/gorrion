@@ -41,6 +41,7 @@ private func ciclo(_ e: Entrada, _ flujos: [[Float]], canales: [Int]) {
 private func mono(_ e: Entrada, desde: Int, marcos: Int) {
   ciclo(e, [(desde..<desde + marcos).map(Float.init)], canales: [1])
 }
+private func mono(_ e: Entrada, _ muestras: [Float]) { ciclo(e, [muestras], canales: [1]) }
 
 @Test func entradaEntregaTodoEnOrden() throws {
   let r = Recogida()
@@ -342,4 +343,22 @@ private func toma() throws -> URL {
   let alFinal = fuente.suelta.load(ordering: .relaxed)
   let total = try Audio.size(url)
   #expect(alFinal && total == 4800)
+}
+
+@Test func entradaAguantaHorasDeEntregas() throws {
+  let trozos = Atomic<Int>(0)
+  let e = try Entrada(
+    device: 0, forma: Forma(rate: 8000, canales: [1]),
+    bloque: { _ in trozos.add(1, ordering: .relaxed) }, cambio: {})
+  let ciclo = [Float](repeating: 0.5, count: 800)
+  let total = 120_000
+  for n in 1...total {
+    mono(e, ciclo)
+    var vueltas = 0
+    while trozos.load(ordering: .relaxed) < n, vueltas < 2_000_000 { vueltas += 1 }
+    if trozos.load(ordering: .relaxed) < n { e.vaciar() }
+  }
+  e.vaciar()
+  let entregados = trozos.load(ordering: .relaxed)
+  #expect(entregados >= total && e.nucleo.perdidos == 0)
 }

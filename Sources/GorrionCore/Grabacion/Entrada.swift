@@ -76,9 +76,22 @@ extension Devices {
 // une el micro a la salida del sistema y sigue al micro por defecto: deja los auriculares Bluetooth
 // en modo llamada y bloquea el arranque. Aquí el micro elegido es el único dispositivo que se toca.
 final class Entrada: Fuente, @unchecked Sendable {
-  private final class Relevo: Sendable {
-    let accion = Mutex<(@Sendable () -> Void)?>(nil)
-    func llamar() { accion.withLock { $0 }?() }
+  // CRÍTICO: la acción se guarda en una propiedad normal. Dentro de un `Mutex` genérico cada lectura
+  // la envolvía en otra capa y, tras miles de entregas, llamarla desbordaba la pila.
+  private final class Relevo: @unchecked Sendable {
+    private let cerrojo = NSLock()
+    private var accion: (@Sendable () -> Void)?
+    func poner(_ nueva: @escaping @Sendable () -> Void) {
+      cerrojo.lock()
+      accion = nueva
+      cerrojo.unlock()
+    }
+    func llamar() {
+      cerrojo.lock()
+      let actual = accion
+      cerrojo.unlock()
+      actual?()
+    }
   }
   private static let eventos = DispatchQueue(label: "Gorrion.entrada.eventos", qos: .userInitiated)
   let device: AudioDeviceID
@@ -133,7 +146,7 @@ final class Entrada: Fuente, @unchecked Sendable {
       throw error
     }
     nucleo.umbral = UInt(min(trozo, Self.trozo(forma.rate, 0.02)))
-    relevo.accion.withLock { $0 = { [weak self] in self?.entrega(false) } }
+    relevo.poner { [weak self] in self?.entrega(false) }
   }
   deinit {
     quitarOyentes()
