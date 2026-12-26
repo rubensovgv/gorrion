@@ -105,9 +105,24 @@ import ServiceManagement
     let previous = arming
     arming = Task {
       await previous?.value
-      await closing.value
+      await Self.wait(closing, seconds: 5)
       await next.prepare(uid, hot: hot)
     }
+  }
+  // CRÍTICO: un cierre que el sistema no termina no retiene los rearmes siguientes.
+  static func wait(_ task: Task<Void, Never>, seconds: Double) async {
+    let (stream, done) = AsyncStream<Void>.makeStream()
+    let waiter = Task {
+      await task.value
+      done.finish()
+    }
+    let limit = Task {
+      try? await Task.sleep(for: .seconds(seconds))
+      done.finish()
+    }
+    for await _ in stream {}
+    waiter.cancel()
+    limit.cancel()
   }
   @ObservationIgnored var arming: Task<Void, Never>?
   @ObservationIgnored var vigia: Vigia?

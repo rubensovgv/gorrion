@@ -244,6 +244,7 @@ final class Fondo: @unchecked Sendable {
   // bajo que el otro. Durante los cinco segundos siguientes a terminar se comprueba que el balance
   // sigue donde estaba al empezar; después manda lo que ponga quien escucha.
   private func raise() {
+    recent = recent.filter { $0.value.unseen || ContinuousClock.now < $0.value.until }
     for (uid, r) in recent where saved[uid] == nil {
       guard let s = audio.read(uid, microphone: nil) else { continue }
       guard r.left(s) else {

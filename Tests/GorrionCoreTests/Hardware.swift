@@ -265,6 +265,12 @@ private func enMarcha(_ id: AudioDeviceID) -> Bool {
       senal > 0 ? String(format: "%.0f ms", (senal - t0) * 1000) : "NUNCA", app.testingMicrophone ? "sí" : "no", avisos.description, rates()))
     if cortar { app.toggleMicrophoneTest() }
   }
+  if !Devices.standby(app.settings.microphoneID) {
+    try await dictado("dictado único con micro lento", segundos: 8)
+    try await Task.sleep(for: .seconds(5))
+    line("app tras soltar: \(rates())")
+    return
+  }
   try await dictado("dictado 1", segundos: 2)
   try await Task.sleep(for: .seconds(1))
   try await prueba("prueba 1", segundos: 3.5, cortar: true)
@@ -307,6 +313,73 @@ private func enMarcha(_ id: AudioDeviceID) -> Bool {
       ronda, Double(muestras) / 16000, now() - t0, pico, app.notice.map { "\($0)" } ?? "ninguno", rates()))
     try await Task.sleep(for: .milliseconds(600))
   }
+}
+
+@Test(.enabled(if: hardware?.contains("aguante") == true)) @MainActor func hwAguante() async throws {
+  func residente() -> Double {
+    var info = mach_task_basic_info()
+    var count = mach_msg_type_number_t(MemoryLayout<mach_task_basic_info>.size / MemoryLayout<natural_t>.size)
+    let ok = withUnsafeMutablePointer(to: &info) {
+      $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) {
+        task_info(mach_task_self_, task_flavor_t(MACH_TASK_BASIC_INFO), $0, &count)
+      }
+    }
+    return ok == KERN_SUCCESS ? Double(info.resident_size) / 1_048_576 : -1
+  }
+  func hilos() -> Int {
+    var list: thread_act_array_t?
+    var n = mach_msg_type_number_t(0)
+    guard task_threads(mach_task_self_, &list, &n) == KERN_SUCCESS, let list else { return -1 }
+    vm_deallocate(mach_task_self_, vm_address_t(UInt(bitPattern: list)), vm_size_t(Int(n) * MemoryLayout<thread_t>.stride))
+    return Int(n)
+  }
+  let root = FileManager.default.temporaryDirectory.appendingPathComponent("gorrion-hw-\(UUID().uuidString)")
+  defer { try? FileManager.default.removeItem(at: root) }
+  let app = try LiveGorrion(directory: root)
+  app.permissions = { .granted }
+  app.readKey = { _ in nil }
+  app.configureKeys = { _, _ in [:] }
+  app.settings.microphoneID = ProcessInfo.processInfo.environment["GORRION_HW_MIC"]
+  app.settings.alwaysReady = true
+  guard Devices.standby(app.settings.microphoneID) else {
+    line("aguante: solo con un micro que admita espera (no Bluetooth)")
+    return
+  }
+  app.start()
+  defer { app.shutdown() }
+  try await Task.sleep(for: .seconds(1))
+  let vueltas = Int(ProcessInfo.processInfo.environment["GORRION_HW_ROUNDS"] ?? "60") ?? 60
+  var tiempos = [Double]()
+  var fallos = 0
+  let memoria = residente()
+  let alEmpezar = hilos()
+  for n in 0..<vueltas {
+    let t0 = now()
+    app.startOrStop()
+    var listo = 0.0
+    while now() - t0 < 5, listo == 0 {
+      if case .recording = app.phase { listo = now() }
+      try await Task.sleep(for: .milliseconds(1))
+    }
+    if listo == 0 { fallos += 1 } else { tiempos.append((listo - t0) * 1000) }
+    try await Task.sleep(for: .milliseconds(250))
+    app.cancel()
+    try await Task.sleep(for: .milliseconds(350))
+    if n % 8 == 7 {
+      app.toggleMicrophoneTest()
+      try await Task.sleep(for: .milliseconds(500))
+      app.toggleMicrophoneTest()
+      try await Task.sleep(for: .milliseconds(400))
+    }
+    if n % 20 == 19 {
+      line(String(format: "aguante %d/%d: residente=%.0f MB hilos=%d", n + 1, vueltas, residente(), hilos()))
+    }
+  }
+  try await Task.sleep(for: .seconds(2))
+  let primeros = tiempos.prefix(10).reduce(0, +) / Double(max(1, min(10, tiempos.count)))
+  let ultimos = tiempos.suffix(10).reduce(0, +) / Double(max(1, min(10, tiempos.count)))
+  line(String(format: "aguante: %d dictados, %d sin arrancar | tecla→grabando primeros 10=%.0f ms, últimos 10=%.0f ms, máximo=%.0f ms | residente %.0f → %.0f MB | hilos %d → %d | %@",
+    vueltas, fallos, primeros, ultimos, tiempos.max() ?? -1, memoria, residente(), alEmpezar, hilos(), rates()))
 }
 }
 
