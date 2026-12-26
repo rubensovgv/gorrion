@@ -148,8 +148,9 @@ actor Local {
 
     try Task.checkCancellation()
     let flag = StopFlag(samples.count)
+    let engine = whisper!
     return try await withTaskCancellationHandler {
-      try whisper!.run(samples, language: language, prompt: prompt, flag: flag)
+      try engine.run(samples, language: language, prompt: prompt, flag: flag)
     } onCancel: {
       flag.cancelled.store(true, ordering: .relaxed)
     }

@@ -85,7 +85,7 @@ import ServiceManagement
 
   @ObservationIgnored var simulateInput: (@Sendable (Capture, URL) async throws -> Void)?
   @ObservationIgnored var pipeline: Pipeline
-  @ObservationIgnored var pressure: (any DispatchSourceMemoryPressure)?
+  @ObservationIgnored var pressure: (any DispatchSourceProtocol)?
   // ARQUITECTURA: sin dictado en marcha, la captura en reposo se rehace con el micro y el modo vigentes.
   // Durante la prueba de micrófono no queda en espera, para que lo dicho en ella no llegue a una toma.
   func rearm() {
@@ -202,14 +202,29 @@ import ServiceManagement
   @ObservationIgnored var configureKeys:
     (([ShortcutAction: Shortcut], Bool) -> [ShortcutAction: ShortcutProblem])?
   @ObservationIgnored var readKey: @Sendable (APIProvider) -> String? = { Key.read($0) }
+  @ObservationIgnored var makePressure: (DispatchQueue) -> any DispatchSourceProtocol = {
+    DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: $0)
+  }
+  @ObservationIgnored var onPressure: (@Sendable () -> Void)?
+  // CRÍTICO: setEventHandler no es @Sendable; creado desde @MainActor, Swift 6 exige la cola principal y aborta al dispararse en .global().
+  nonisolated static func observePressure(
+    _ source: any DispatchSourceProtocol, action: @escaping @Sendable () -> Void
+  ) {
+    source.setEventHandler { action() }
+    source.resume()
+  }
   public func start() {
     guard !running else { return }
     running = true
-    let monitor = DispatchSource.makeMemoryPressureSource(
-      eventMask: [.warning, .critical], queue: .global())
+    let monitor = makePressure(.global())
     let local = pipeline.local
-    monitor.setEventHandler { Task { await local.clear() } }
-    monitor.resume()
+    let onPressure = onPressure
+    Self.observePressure(monitor) {
+      Task {
+        await local.clear()
+        onPressure?()
+      }
+    }
     pressure = monitor
     if settings.engine == .parakeetV3 { preload() }
     recover()
@@ -261,6 +276,7 @@ import ServiceManagement
     stopTrial(rearm: false)
     advance?.cancel()
     pressure?.cancel()
+    pressure = nil
     preloading?.cancel()
     running = false
     idleRelease?.cancel()
