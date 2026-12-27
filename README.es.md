@@ -57,11 +57,22 @@ Se pueden cambiar todos. * En Linux con Wayland, cancelar es <kbd>Ctrl</kbd> <kb
 
 ## Instalar
 
-Descárgala de [Releases](https://github.com/rubensovgv/gorrion/releases/latest) para Windows y Linux. En Mac la compilas tú en unos minutos.
+Descárgala de [Releases](https://github.com/rubensovgv/gorrion/releases/latest) para Mac, Windows y Linux.
 
 ### Mac
 
-Necesitas un Mac con Apple Silicon, macOS 15 o posterior, [Xcode](https://apps.apple.com/app/xcode/id497799835) y CMake (`brew install cmake`).
+Necesitas un Mac con Apple Silicon y macOS 15 o posterior. Descarga [`Gorrion-1.0.0-mac-arm64.dmg`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-mac-arm64.dmg), ábrelo y arrastra Gorrión a Aplicaciones.
+
+La app no lleva la firma de Apple, así que macOS avisa la primera vez que la abres. Cierra el aviso, ve a **Ajustes del Sistema › Privacidad y seguridad** y pulsa **Abrir igualmente**. Descárgala solo de este repositorio.
+
+Después elige un modelo y acepta dos permisos:
+
+- **Micrófono**, para oírte.
+- **Accesibilidad**, para pegar el texto por ti. Sin él, el texto se copia y lo pegas tú.
+
+#### Compilarla tú
+
+Con [Xcode](https://apps.apple.com/app/xcode/id497799835) y CMake (`brew install cmake`):
 
 ```bash
 git clone https://github.com/rubensovgv/gorrion.git
@@ -69,12 +80,7 @@ cd gorrion
 scripts/build-app.sh --install
 ```
 
-Después abre Gorrión desde Aplicaciones, elige un modelo y acepta dos permisos:
-
-- **Micrófono**, para oírte.
-- **Accesibilidad**, para pegar el texto por ti. Sin él, el texto se copia y lo pegas tú.
-
-La app se firma en tu propio Mac, con un certificado que no sale de él.
+Así la app se firma en tu propio Mac, con un certificado que no sale de él.
 
 ### Windows
 
@@ -121,6 +127,8 @@ Para compilarla en Windows o Linux, mira [docs/windows-linux.md](docs/windows-li
 | **API** | Va al proveedor que elijas, con tu clave | Siempre |
 
 Si fallan todos los modelos locales y has puesto una clave de API, Gorrión usa esa API como último recurso y te avisa. Se puede desactivar en Modelos.
+
+En Mac, el micrófono queda abierto entre dictados para empezar a grabar al instante, y macOS enseña el punto naranja. Ese audio solo pasa por 0,3 s de memoria: no se guarda ni se envía hasta que dictas. Se apaga en **Ajustes › Voz › Micro siempre listo**.
 
 No hay servidor de Gorrión ni analíticas. Las claves de API se guardan en el almacén seguro del sistema: Llavero en Mac, Administrador de credenciales en Windows y Secret Service en Linux.
 

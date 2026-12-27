@@ -6,7 +6,7 @@ Dónde vive cada función y cómo comprobarla. Los criterios `AC` están en [arq
 |---|---|---|---|
 | Grabar a disco y recuperar tomas huérfanas | `N/Grabacion`, `N/Modelo/Live.swift` | Matar la app mientras graba y reabrir: la toma sale en Historial | AC-1 |
 | Elegir micrófono | `N/Grabacion/Entrada.swift`, `N/Grabacion/Captura.swift`, `Sources/GorrionSeguro/GorrionEntrada.m` | Con auriculares Bluetooth puestos, elegir cada micro de la lista y volver a «El del sistema»: graba con todos y la prueba suena, sin cerrarse. Con un micro que no sea Bluetooth elegido, los auriculares no salen de música (la salida sigue a 48 kHz) | AC-16 |
-| Micro siempre listo | `N/Grabacion/Captura.swift` (`Feed`, `prepare`, `reconfigured`), `N/Grabacion/Entrada.swift` (`Vigia`), `N/Modelo/Live.swift` (`rearm`, `devicesChanged`), `U/Pantallas/Ajustes.swift`, `U/Marca/Sonido.swift` | Con el ajuste activo y un micro que no sea Bluetooth: `log show --predicate 'category == "tiempos"'` da menos de 0,1 s entre «tecla» y «grabando», y la toma incluye lo dicho justo al pulsar. El punto naranja de macOS queda encendido. Conectar unos AirPods con «El del sistema» elegido suelta la espera en vez de dejarlos en modo llamada | AC-2 |
+| Micro siempre listo | `N/Grabacion/Captura.swift` (`Feed`, `prepare`, `reconfigured`), `N/Grabacion/Entrada.swift` (`Vigia`), `N/Modelo/Live.swift` (`rearm`, `devicesChanged`), `U/Pantallas/Ajustes.swift`, `U/Marca/Sonido.swift` | Con el ajuste activo, como viene de serie, y un micro que no sea Bluetooth: `log show --predicate 'category == "tiempos"'` da menos de 0,1 s entre «tecla» y «grabando», y la toma incluye lo dicho justo al pulsar. El punto naranja de macOS queda encendido. Conectar unos AirPods con «El del sistema» elegido suelta la espera en vez de dejarlos en modo llamada | AC-2 |
 | Atajos, tocar o mantener | `N/Atajos`, `U/Pantallas/Atajos.swift` | Toque corto alterna; mantener graba hasta soltar | AC-2 |
 | Cancelar (⇧Escape, configurable) | `N/Atajos`, `N/Modelo/Cola.swift` | La toma cancelada queda en Historial con audio | AC-3 |
 | Audio largo y texto incompleto | `N/Motores/Audio.swift`, `N/Motores/Transcripcion.swift` | Audio de más de 5 min: no falta ninguna frase, tampoco en los cortes | AC-4 |
@@ -28,6 +28,7 @@ Dónde vive cada función y cómo comprobarla. Los criterios `AC` están en [arq
 | Claves de API | `N/Ajustes/Llavero.swift` | Solo en el Llavero; buscar la clave en repo, ajustes y registros | AC-13 |
 | Marca e icono | `scripts/generar-marca.py`, `marca/` | Regenerar no cambia ningún archivo | AC-14 |
 | Compilar, firmar e instalar | `scripts/build-app.sh` | `codesign --verify --deep --strict` | |
+| Instalador de Mac | `scripts/empaquetar-mac.sh` | Deja el `.dmg` junto a la app compilada y falla si el binario lleva rutas del equipo. Se genera siempre en el Mac que guarda la firma local, para que quien actualiza conserve los permisos | |
 
 Capturas de todas las pantallas con datos de muestra: `Gorrion --capturas <carpeta> [--ingles] [--vuelo]`.
 

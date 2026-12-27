@@ -57,11 +57,22 @@ You can change all of them. * On Linux with Wayland, cancel is <kbd>Ctrl</kbd> <
 
 ## Install
 
-Download it from [Releases](https://github.com/rubensovgv/gorrion/releases/latest) for Windows and Linux. On Mac you build it yourself in a few minutes.
+Download it from [Releases](https://github.com/rubensovgv/gorrion/releases/latest) for Mac, Windows and Linux.
 
 ### Mac
 
-You need a Mac with Apple silicon, macOS 15 or later, [Xcode](https://apps.apple.com/app/xcode/id497799835) and CMake (`brew install cmake`).
+You need a Mac with Apple silicon and macOS 15 or later. Download [`Gorrion-1.0.0-mac-arm64.dmg`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-mac-arm64.dmg), open it and drag Gorrión to Applications.
+
+The app is not signed by Apple, so macOS warns you the first time you open it. Close the warning, go to **System Settings › Privacy & Security** and click **Open Anyway**. Only download it from this repository.
+
+Then pick a model and allow two permissions:
+
+- **Microphone**, to hear you.
+- **Accessibility**, to paste the text for you. Without it, the text is copied and you paste it yourself.
+
+#### Build it yourself
+
+With [Xcode](https://apps.apple.com/app/xcode/id497799835) and CMake (`brew install cmake`):
 
 ```bash
 git clone https://github.com/rubensovgv/gorrion.git
@@ -69,12 +80,7 @@ cd gorrion
 scripts/build-app.sh --install
 ```
 
-Then open Gorrión from Applications, pick a model and allow two permissions:
-
-- **Microphone**, to hear you.
-- **Accessibility**, to paste the text for you. Without it, the text is copied and you paste it yourself.
-
-The app is signed on your own Mac, with a certificate that never leaves it.
+This way the app is signed on your own Mac, with a certificate that never leaves it.
 
 ### Windows
 
@@ -121,6 +127,8 @@ To build it on Windows or Linux, see [docs/windows-linux.md](docs/windows-linux.
 | **API** | Goes to the provider you chose, with your key | Always |
 
 If every local model fails and you have added an API key, Gorrión uses that API as a last resort and tells you. You can turn this off in Models.
+
+On Mac, the microphone stays open between dictations so recording starts instantly, and macOS shows the orange dot. That audio only passes through 0.3 s of memory: nothing is saved or sent until you dictate. Turn it off in **Settings › Voice › Mic always ready**.
 
 There is no Gorrión server and no analytics. API keys are kept in the system's secure store: Keychain on Mac, Credential Manager on Windows and Secret Service on Linux.
 
