@@ -17,9 +17,13 @@ actor MicrophoneTrial {
   private var entrada: Entrada?
   private var output: AVAudioEngine?
   private var playback: AVAudioEngine?
-  private var monitors = [NSObjectProtocol]()
+  private var playbackNode: AVAudioPlayerNode?
+  nonisolated(unsafe) private var monitors = [NSObjectProtocol]()
   private var vigia: Vigia?
   private var cut: Flag?
+  deinit {
+    monitors.forEach { NotificationCenter.default.removeObserver($0) }
+  }
   var direct = false
   private var replaying = false
   private var closed = false
@@ -172,6 +176,8 @@ actor MicrophoneTrial {
     cut?.on.store(true, ordering: .relaxed)
     entrada?.stop()
     entrada = nil
+    if let playbackNode { _ = try? GorrionSeguro.quitarTap(playbackNode) }
+    playbackNode = nil
     playback?.stop()
     playback = nil
   }
@@ -188,6 +194,7 @@ actor MicrophoneTrial {
     let e = AVAudioEngine()
     let player = AVAudioPlayerNode()
     playback = e
+    playbackNode = player
     let buffer = try Audio.buffer(x)
     do {
       try GorrionSeguro.adjuntar(player, a: e)
@@ -235,7 +242,7 @@ extension LiveGorrion {
       let device = settings.microphoneID
       let meter = trialMeter
       // CRÍTICO: abrir va en su propia tarea; los plazos corren aunque el sistema tarde en contestar.
-      Task { [self, trial] in
+      let starter = Task { [self, trial] in
         do {
           try await trial.start(device, meter: meter) { [weak self, weak trial] in
             if self?.trial === trial { self?.stopTrial() }
@@ -247,6 +254,7 @@ extension LiveGorrion {
           }
         }
       }
+      defer { starter.cancel() }
       // CRÍTICO: «sin señal» cuenta desde que llega audio, no desde la pulsación, y un micro
       // Bluetooth entrega silencio digital un par de segundos mientras entra en modo llamada. Si
       // después hay señal, el aviso se retira.
@@ -309,7 +317,11 @@ extension LiveGorrion {
       for await value in stream { playing = value }
       waiter.cancel()
       limit.cancel()
-      if Task.isCancelled { return }
+      if !playing { replay.cancel() }
+      if Task.isCancelled {
+        replay.cancel()
+        return
+      }
       if playing { try? await Task.sleep(for: .seconds(21)) }
       if self.trial === trial, !Task.isCancelled { stopTrial() }
     }

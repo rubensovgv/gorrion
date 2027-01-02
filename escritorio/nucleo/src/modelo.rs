@@ -350,19 +350,47 @@ impl Gorrion {
     pub fn onda(&self, id: Uuid, cubos: usize, lista: impl FnOnce(Vec<f32>) + Send + 'static) {
         let archivo = self.raiz.join(format!("{id}.pcm"));
         thread::spawn(move || {
-            let x = audio::leer(&archivo).unwrap_or_default();
-            if x.is_empty() || cubos == 0 {
+            if cubos == 0 {
                 return lista(Vec::new());
             }
-            lista(
-                (0..cubos)
-                    .map(|i| {
-                        let a = i * x.len() / cubos;
-                        let b = ((i + 1) * x.len() / cubos).max(a + 1).min(x.len());
-                        x[a.min(b)..b].iter().fold(0f32, |m, v| m.max(v.abs()))
-                    })
-                    .collect(),
-            );
+            let Ok(mut f) = std::fs::File::open(&archivo) else { return lista(Vec::new()) };
+            let total = f.metadata().map(|m| (m.len() / 4) as usize).unwrap_or(0);
+            if total == 0 {
+                return lista(Vec::new());
+            }
+            let mut picos = vec![0f32; cubos];
+            let mut buf = [0u8; 65536];
+            let mut sobra = 0usize;
+            let mut idx = 0usize;
+            loop {
+                let Ok(n) = std::io::Read::read(&mut f, &mut buf[sobra..]) else { break };
+                if n == 0 {
+                    break;
+                }
+                let lleno = sobra + n;
+                let usado = lleno & !3;
+                for b in buf[..usado].chunks_exact(4) {
+                    if idx >= total {
+                        break;
+                    }
+                    let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+                    if v.is_finite() {
+                        let cubo = ((idx as u128 * cubos as u128) / total as u128) as usize;
+                        if cubo < cubos {
+                            let a = v.abs();
+                            if a > picos[cubo] {
+                                picos[cubo] = a;
+                            }
+                        }
+                    }
+                    idx += 1;
+                }
+                sobra = lleno - usado;
+                if sobra > 0 {
+                    buf.copy_within(usado..lleno, 0);
+                }
+            }
+            lista(picos);
         });
     }
 
@@ -595,13 +623,20 @@ impl Modelo {
     }
 
     fn latir_dia(&mut self) {
-        let hoy = Zona::now().date_naive();
+        let ahora = Zona::now();
+        let hoy = ahora.date_naive();
         if hoy != self.dia {
             self.dia = hoy;
             self.guardar_historial(None);
         }
         self.e.capabilities = self.p.sesion.capacidades();
-        self.buzon.en(60.0, Self::latir_dia);
+        let espera = hoy
+            .succ_opt()
+            .and_then(|d| d.and_hms_opt(0, 0, 1))
+            .and_then(|n| n.and_local_timezone(Zona).earliest())
+            .map(|m| (m.timestamp() - ahora.timestamp()).clamp(1, 86400) as f64)
+            .unwrap_or(3600.0);
+        self.buzon.en(espera, Self::latir_dia);
     }
 
     fn cerrar(&mut self) {
@@ -634,6 +669,9 @@ impl Modelo {
                 let _ = std::fs::remove_file(archivo);
             }
         }
+        self.motor.local.vaciar();
+        voz::vaciar();
+        palabras::vaciar();
         self.p.sesion.despierto(false);
     }
 
@@ -703,6 +741,9 @@ impl Modelo {
         self.buzon.en(espera, move |m| {
             if m.reposo == turno && !m.ocupado() {
                 m.motor.local.vaciar();
+                voz::vaciar();
+                palabras::vaciar();
+                crate::local::soltar_memoria();
             }
         });
     }
@@ -731,6 +772,9 @@ impl Modelo {
         if viejo.engine != nuevo.engine || viejo.language != nuevo.language {
             self.adelanto.cortar();
             self.anticipo = None;
+        }
+        if viejo.engine != nuevo.engine && !self.ocupado() {
+            self.motor.local.vaciar();
         }
         if viejo.interface_language != nuevo.interface_language {
             self.recargar_modelos();

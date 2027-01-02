@@ -285,12 +285,15 @@ pub fn boca(niveles: &[f32]) -> usize {
     }
 }
 
-fn canto(s: f64, pasos: &[(usize, f64)]) -> Option<usize> {
+fn canto(s: f64, pasos: &[(usize, f64)]) -> Option<(usize, f64)> {
     let mut hasta = 0.0;
-    pasos.iter().find(|(_, d)| {
+    for &(cuadro, d) in pasos {
         hasta += d;
-        s < hasta
-    }).map(|p| p.0)
+        if s < hasta {
+            return Some((cuadro, (hasta - s).max(0.004)));
+        }
+    }
+    None
 }
 
 fn pico_de_marca(ui: &Ui, m: &dyn Modelo, e: &Estado, v: &mut Vista) -> usize {
@@ -307,8 +310,9 @@ fn pico_de_marca(ui: &Ui, m: &dyn Modelo, e: &Estado, v: &mut Vista) -> usize {
         let largo: f64 = pio.iter().map(|p| p.1).sum();
         let s = ahora - desde;
         if s < largo * 3.0 {
-            animar(ui, 60.0);
-            return canto(s % largo, &pio).unwrap_or(0);
+            let (cuadro, falta) = canto(s % largo, &pio).unwrap_or((0, 0.025));
+            ui.ctx().request_repaint_after_secs(falta as f32);
+            return cuadro;
         }
         v.pios = None;
     }
@@ -338,8 +342,9 @@ fn pico_de_marca(ui: &Ui, m: &dyn Modelo, e: &Estado, v: &mut Vista) -> usize {
         ui.ctx().request_repaint_after_secs((v.parpadeo.0 - ahora) as f32);
         return 0;
     }
-    animar(ui, 40.0);
-    canto(s % 0.3, &gesto).unwrap_or(0)
+    let (cuadro, falta) = canto(s % 0.3, &gesto).unwrap_or((0, 0.05));
+    ui.ctx().request_repaint_after_secs(falta as f32);
+    cuadro
 }
 
 fn altavoz(ui: &Ui, r: Rect, m: &dyn Modelo, grabando: bool) {
@@ -349,7 +354,7 @@ fn altavoz(ui: &Ui, r: Rect, m: &dyn Modelo, grabando: bool) {
         return;
     }
     let origen = r.min + (r.size() - vec2((cols - 1) as f32, (filas - 1) as f32) * paso) / 2.0;
-    let niveles = if grabando && !quieto() { m.niveles(cols.min(64)) } else { Vec::new() };
+    let niveles = if grabando && !quieto() && ui.input(|i| i.focused) { m.niveles(cols.min(64)) } else { Vec::new() };
     if !niveles.is_empty() {
         animar(ui, 20.0);
     }

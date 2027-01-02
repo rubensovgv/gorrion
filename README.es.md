@@ -61,7 +61,7 @@ Descárgala de [Releases](https://github.com/rubensovgv/gorrion/releases/latest)
 
 ### Mac
 
-Necesitas un Mac con Apple Silicon y macOS 15 o posterior. Descarga [`Gorrion-1.0.0-mac-arm64.dmg`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-mac-arm64.dmg), ábrelo y arrastra Gorrión a Aplicaciones.
+Necesitas un Mac con Apple Silicon y macOS 15 o posterior. Descarga [`Gorrion-1.0.1-mac-arm64.dmg`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.1/Gorrion-1.0.1-mac-arm64.dmg), ábrelo y arrastra Gorrión a Aplicaciones.
 
 La app no lleva la firma de Apple, así que macOS avisa la primera vez que la abres. Cierra el aviso, ve a **Ajustes del Sistema › Privacidad y seguridad** y pulsa **Abrir igualmente**. Descárgala solo de este repositorio.
 
@@ -84,7 +84,7 @@ Así la app se firma en tu propio Mac, con un certificado que no sale de él.
 
 ### Windows
 
-Windows 10 (1903 o posterior) u 11, de 64 bits. Se instala con [`Gorrion-1.0.0-x64.exe`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-x64.exe), sin permisos de administrador.
+Windows 10 (1903 o posterior) u 11, de 64 bits. Se instala con [`Gorrion-1.0.1-x64.exe`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.1/Gorrion-1.0.1-x64.exe), sin permisos de administrador.
 
 El instalador no está firmado, así que Windows enseña «Windows protegió su PC». Pulsa **Más información** y **Ejecutar de todas formas**. Descárgalo solo de este repositorio.
 
@@ -96,9 +96,9 @@ De 64 bits, con glibc 2.35 o posterior (Ubuntu 22.04, Debian 12, Fedora 36 y sig
 
 | | |
 |---|---|
-| [Debian, Ubuntu, Mint](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/gorrion_1.0.0_amd64.deb) | `sudo apt install ./gorrion_1.0.0_amd64.deb` |
-| [Fedora](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/gorrion-1.0.0-1.x86_64.rpm) | `sudo dnf install ./gorrion-1.0.0-1.x86_64.rpm` |
-| Otras | Da permiso de ejecución a [`Gorrion-1.0.0-x86_64.AppImage`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.0/Gorrion-1.0.0-x86_64.AppImage) y ábrela |
+| [Debian, Ubuntu, Mint](https://github.com/rubensovgv/gorrion/releases/download/v1.0.1/gorrion_1.0.1_amd64.deb) | `sudo apt install ./gorrion_1.0.1_amd64.deb` |
+| [Fedora](https://github.com/rubensovgv/gorrion/releases/download/v1.0.1/gorrion-1.0.1-1.x86_64.rpm) | `sudo dnf install ./gorrion-1.0.1-1.x86_64.rpm` |
+| Otras | Da permiso de ejecución a [`Gorrion-1.0.1-x86_64.AppImage`](https://github.com/rubensovgv/gorrion/releases/download/v1.0.1/Gorrion-1.0.1-x86_64.AppImage) y ábrela |
 
 Lo que deja hacer cada escritorio:
 

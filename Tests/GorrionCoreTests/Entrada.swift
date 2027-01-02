@@ -362,3 +362,46 @@ private func toma() throws -> URL {
   let entregados = trozos.load(ordering: .relaxed)
   #expect(entregados >= total && e.nucleo.perdidos == 0)
 }
+
+@Test func entradaEnEsperaNoDespiertaHastaActivar() throws {
+  let r = Recogida()
+  let e = try Entrada(
+    device: 0, forma: Forma(rate: 16000, canales: [1]), espera: true,
+    bloque: { r.toma($0) }, cambio: {})
+  var enviados = 0
+  for _ in 0..<300 {
+    mono(e, desde: enviados, marcos: 512)
+    enviados += 512
+  }
+  #expect(r.trozos.withLock { $0.isEmpty } && e.nucleo.perdidos == 0)
+  #expect(e.activar(ventana: 5))
+  #expect(r.trozos.withLock { $0.isEmpty })
+  mono(e, desde: enviados, marcos: 512)
+  enviados += 512
+  e.vaciar()
+  let todo = r.canales.withLock { $0[0] }
+  let esperadoInicio = enviados - 512 - 4800
+  #expect(todo.count == 4800 + 512)
+  #expect(todo == (esperadoInicio..<enviados).map(Float.init))
+  #expect(e.nucleo.perdidos == 0)
+}
+
+@Test func oyenteCoreAudioSeRetiraSinFugas() throws {
+  let cola = DispatchQueue(label: "Gorrion.test.oyente")
+  func ronda(_ n: Int) -> Double {
+    let t0 = CFAbsoluteTimeGetCurrent()
+    for _ in 0..<n {
+      let oyente = GorrionOyente(
+        objeto: 1, selector: kAudioHardwarePropertyDefaultOutputDevice,
+        ambito: kAudioObjectPropertyScopeGlobal, cola: cola, accion: {})
+      #expect(oyente != nil)
+      oyente?.quitar()
+    }
+    return CFAbsoluteTimeGetCurrent() - t0
+  }
+  _ = ronda(200)
+  let primera = ronda(500)
+  for _ in 0..<6 { _ = ronda(500) }
+  let ultima = ronda(500)
+  #expect(ultima < max(0.05, primera * 3))
+}

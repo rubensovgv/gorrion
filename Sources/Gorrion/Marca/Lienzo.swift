@@ -13,12 +13,13 @@ struct Lienzo: NSViewRepresentable {
         v.ritmo = parado ? 0 : ritmo
         v.needsDisplay = true
     }
+    static func dismantleNSView(_ v: Tela, coordinator: ()) { v.limpiar() }
 
     final class Tela: NSView {
         var pintar: ((CGContext, CGSize, Date) -> Void)?
         var ritmo = 0.0 { didSet { if ritmo != oldValue { ajustar() } } }
-        private var reloj: Timer?
-        private var visible: NSObjectProtocol?
+        nonisolated(unsafe) private var reloj: Timer?
+        nonisolated(unsafe) private var visible: NSObjectProtocol?
 
         override var isFlipped: Bool { true }
         override var isOpaque: Bool { false }
@@ -32,8 +33,26 @@ struct Lienzo: NSViewRepresentable {
         }
         required init?(coder: NSCoder) { nil }
 
-        override func viewDidMoveToWindow() {
+        deinit {
+            reloj?.invalidate()
             if let visible { NotificationCenter.default.removeObserver(visible) }
+        }
+
+        func limpiar() {
+            reloj?.invalidate()
+            reloj = nil
+            if let visible {
+                NotificationCenter.default.removeObserver(visible)
+                self.visible = nil
+            }
+            pintar = nil
+        }
+
+        override func viewDidMoveToWindow() {
+            if let visible {
+                NotificationCenter.default.removeObserver(visible)
+                self.visible = nil
+            }
             visible = window.map { w in
                 NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { [weak self] _ in
                     MainActor.assumeIsolated { self?.ajustar() }

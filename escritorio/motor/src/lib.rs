@@ -12,6 +12,7 @@ unsafe extern "C" {
     fn gorrion_iniciar(carpeta: *const c_char) -> c_int;
     fn gorrion_procesador() -> *const c_char;
     fn gorrion_whisper_abrir(ruta: *const c_char) -> *mut c_void;
+    fn gorrion_whisper_soltar(ctx: *mut c_void);
     fn gorrion_whisper_cerrar(ctx: *mut c_void);
     fn gorrion_whisper(
         ctx: *mut c_void, x: *const c_float, n: c_int, idioma: *const c_char, pista: *const c_char,
@@ -108,7 +109,9 @@ impl Whisper {
             return None;
         }
         let tramos = unsafe { gorrion_whisper_tramos(self.0) };
-        Some((0..tramos).map(|i| self.tramo(i)).collect())
+        let res = (0..tramos).map(|i| self.tramo(i)).collect();
+        unsafe { gorrion_whisper_soltar(self.0) };
+        Some(res)
     }
 
     fn tramo(&self, i: c_int) -> Tramo {

@@ -113,6 +113,28 @@ impl<W: Write + Seek> Cinta<W> {
     }
 
     pub fn anadir(&mut self, x: &[f32]) -> std::io::Result<()> {
+        if self.pendiente.is_empty() && self.fallos == 0 {
+            if x.is_empty() {
+                return self.destino.flush();
+            }
+            let mut buf = [0u8; 4096];
+            let mut escrito_ahora = 0usize;
+            for trozo in x.chunks(1024) {
+                let n = trozo.len() * 4;
+                for (dst, v) in buf[..n].chunks_exact_mut(4).zip(trozo) {
+                    dst.copy_from_slice(&v.to_le_bytes());
+                }
+                if let Err(e) = self.destino.write_all(&buf[..n]) {
+                    self.pendiente.extend(x[escrito_ahora..].iter().flat_map(|v| v.to_le_bytes()));
+                    self.fallos = 1;
+                    informe("cinta", &e);
+                    return Ok(());
+                }
+                escrito_ahora += trozo.len();
+                self.escrito += n as u64;
+            }
+            return Ok(());
+        }
         self.pendiente.extend(x.iter().flat_map(|v| v.to_le_bytes()));
         let hecho = self
             .destino
@@ -123,6 +145,9 @@ impl<W: Write + Seek> Cinta<W> {
             Ok(()) => {
                 self.escrito += self.pendiente.len() as u64;
                 self.pendiente.clear();
+                if self.pendiente.capacity() > 262_144 {
+                    self.pendiente.shrink_to(16_384);
+                }
                 self.fallos = 0;
                 Ok(())
             }

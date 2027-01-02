@@ -96,7 +96,7 @@ fn ficha(ui: &mut Ui, z: Rect, estilo: Estilo, elegida: bool, negro: bool, quiet
     imagen(hijo.painter(), if claro { "escritorio-claro" } else { "escritorio" }, marco, 10.0, Color32::WHITE);
     barra_de_tareas(&hijo, marco);
     let e = if estilo == Estilo::Larga { 0.72 } else { 0.9 };
-    let isla = Isla::muestra(&hijo, estilo, Pulso::Graba(12.0 + if quieta { 0.0 } else { ahora % 3000.0 }), negro, e).parada(quieta);
+    let isla = Isla::muestra(&hijo, estilo, Pulso::Graba(12.0 + if quieta { 0.0 } else { ahora % 3000.0 }), negro, e).parada(quieta).ritmo(0.5);
     let sitio = pos2(marco.center().x - isla.tam.x / 2.0, marco.bottom() - 62.0 - isla.tam.y);
     let voz = voz_de_muestra(if quieta { 4.0 } else { ahora });
     isla.pintar(&hijo, redondo(sitio, ui.pixels_per_point()), &voz, None);

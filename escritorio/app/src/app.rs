@@ -72,6 +72,7 @@ struct Ventana {
     pedido: bool,
     entera: bool,
     tapada: bool,
+    sucias_prev: Vec<Caja>,
 }
 
 pub struct Programa {
@@ -175,7 +176,7 @@ impl App {
     fn pintar_bandeja(&mut self, e: &Estado) {
         let Some(b) = &self.bandeja else { return };
         let icono = Icono::de(e);
-        let huella = bandeja::huella(e);
+        let huella = if cfg!(windows) { 0 } else { bandeja::huella(e) };
         if self.icono != Some((icono, huella)) {
             self.icono = Some((icono, huella));
             b.pintar(icono);
@@ -287,6 +288,7 @@ impl App {
             pedido: false,
             entera: true,
             tapada: false,
+            sucias_prev: Vec::new(),
         })
     }
 
@@ -351,10 +353,16 @@ impl App {
         if v.medida != (t.width, t.height) {
             v.entera = v.superficie.resize(w, h).is_ok();
             v.medida = (t.width, t.height);
+            v.sucias_prev.clear();
         }
         if ajena || v.entera || !sucias.is_empty() {
             let entera = ajena || v.entera;
             v.entera = presentar(v, &sucias, entera).is_err();
+            if v.entera {
+                v.sucias_prev.clear();
+            } else {
+                v.sucias_prev = sucias;
+            }
         }
         let espera = s.viewport_output.get(&ViewportId::ROOT).map_or(f64::MAX, |x| mover_a(x.repaint_delay));
         if espera < 3600.0 {
@@ -404,7 +412,8 @@ impl App {
 fn presentar(v: &mut Ventana, sucias: &[Caja], entera: bool) -> Result<(), softbuffer::SoftBufferError> {
     let (w, h) = v.medida;
     let mut b = v.superficie.buffer_mut()?;
-    let entera = entera || b.age() != 1;
+    let edad = b.age();
+    let entera = entera || !(edad == 1 || edad == 2);
     if entera {
         for (d, o) in b.iter_mut().zip(&v.raster.puntos) {
             *d = o & 0xFF_FFFF;
@@ -412,14 +421,24 @@ fn presentar(v: &mut Ventana, sucias: &[Caja], entera: bool) -> Result<(), softb
         v.ventana.pre_present_notify();
         return b.present();
     }
-    let mut danos = Vec::with_capacity(sucias.len());
-    for c in sucias {
-        for y in c.y0..c.y1 {
-            let (i, j) = ((y * w as i32 + c.x0) as usize, (y * w as i32 + c.x1) as usize);
+    let copiar = |b: &mut [u32], c: Caja| {
+        let (x0, y0) = (c.x0.clamp(0, w as i32), c.y0.clamp(0, h as i32));
+        let (x1, y1) = (c.x1.clamp(x0, w as i32), c.y1.clamp(y0, h as i32));
+        for y in y0..y1 {
+            let (i, j) = ((y * w as i32 + x0) as usize, (y * w as i32 + x1) as usize);
             for (d, o) in b[i..j].iter_mut().zip(&v.raster.puntos[i..j]) {
                 *d = o & 0xFF_FFFF;
             }
         }
+    };
+    if edad == 2 {
+        for &c in &v.sucias_prev {
+            copiar(&mut b, c);
+        }
+    }
+    let mut danos = Vec::with_capacity(sucias.len());
+    for &c in sucias {
+        copiar(&mut b, c);
         let (Some(cw), Some(ch)) = (NonZeroU32::new((c.x1 - c.x0) as u32), NonZeroU32::new((c.y1 - c.y0) as u32)) else { continue };
         if c.x1 as u32 <= w && c.y1 as u32 <= h {
             danos.push(softbuffer::Rect { x: c.x0 as u32, y: c.y0 as u32, width: cw, height: ch });
@@ -560,14 +579,15 @@ impl ApplicationHandler<Suceso> for App {
         if self.isla.as_ref().and_then(|i| i.proximo).is_some_and(|t| t <= ahora) {
             self.pintar_isla(bucle);
         }
-        if let Some(v) = self.ventana.as_mut().filter(|v| !v.tapada) {
+        let visible = |v: &Ventana| !v.tapada && v.ventana.is_minimized() != Some(true);
+        if let Some(v) = self.ventana.as_mut().filter(|v| visible(v)) {
             if v.proximo.is_some_and(|t| t <= ahora) {
                 v.proximo = None;
                 v.pedido = true;
                 v.ventana.request_redraw();
             }
         }
-        let ventana = self.ventana.as_ref().filter(|v| !v.tapada).and_then(|v| v.proximo);
+        let ventana = self.ventana.as_ref().filter(|v| visible(v)).and_then(|v| v.proximo);
         let citas = [ventana, self.isla.as_ref().and_then(|i| i.proximo), self.despierta];
         let proxima = citas.into_iter().flatten().reduce(f64::min);
         bucle.set_control_flow(match proxima {

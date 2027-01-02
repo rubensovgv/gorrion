@@ -125,7 +125,22 @@ enum Audio {
           AVFormatIDKey: kAudioFormatFLAC, AVSampleRateKey: 16000, AVNumberOfChannelsKey: 1,
           AVEncoderBitDepthHintKey: 16,
         ])
-      try f.write(from: buffer(samples))
+      let format = AVAudioFormat(standardFormatWithSampleRate: 16000, channels: 1)!
+      let step = min(65_536, max(1, samples.count))
+      guard let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(step)),
+        let dst = buf.floatChannelData?[0]
+      else { throw Failure(t("Audio vacío", "Empty audio")) }
+      try samples.withUnsafeBufferPointer { src in
+        guard let base = src.baseAddress else { return }
+        var offset = 0
+        while offset < samples.count {
+          let n = min(step, samples.count - offset)
+          dst.update(from: base + offset, count: n)
+          buf.frameLength = AVAudioFrameCount(n)
+          try f.write(from: buf)
+          offset += n
+        }
+      }
       f.close()
     }
     return try Data(contentsOf: url)
@@ -134,7 +149,7 @@ enum Audio {
     let samples: [Float]
     var voice: Double { Voice.analyze(samples).seconds }
   }
-  static func chunks(_ x: [Float], seconds: Int, balanced: Bool = false) -> [Piece] {
+  static func chunkRanges(_ x: [Float], seconds: Int, balanced: Bool = false) -> [Range<Int>] {
     guard !x.isEmpty else { return [] }
     let energies = stride(from: 0, to: x.count, by: 320).map { start in
       x[start..<min(start + 320, x.count)].reduce(Float.zero) { $0 + $1 * $1 } / 320
@@ -145,20 +160,19 @@ enum Audio {
     let gate = max(0.00000001, min(0.000002, floor * 2))
     guard energies.contains(where: { $0 > gate }) else { return [] }
     var i = 0
-    var result = [Piece]()
+    var result = [Range<Int>]()
     let end = energies.count
     while i < end {
       var j = min(end, (balanced ? result.count * seconds * 50 : i) + seconds * 50)
       if j < end { j = (max(i + 1, j - 400)..<j).min { energies[$0] < energies[$1] }! }
-      if j > i {
-        if i == 0 && j == end {
-          result.append(Piece(samples: x))
-        } else {
-          result.append(Piece(samples: Array(x[i * 320..<min(j * 320, x.count)])))
-        }
-      }
+      if j > i { result.append(i * 320..<min(j * 320, x.count)) }
       i = j
     }
     return result
+  }
+  static func chunks(_ x: [Float], seconds: Int, balanced: Bool = false) -> [Piece] {
+    let ranges = chunkRanges(x, seconds: seconds, balanced: balanced)
+    if ranges.count == 1, ranges[0] == 0..<x.count { return [Piece(samples: x)] }
+    return ranges.map { Piece(samples: Array(x[$0])) }
   }
 }

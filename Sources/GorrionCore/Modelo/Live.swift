@@ -35,6 +35,12 @@ import ServiceManagement
         advance?.cancel()
         prefix = nil
       }
+      if oldValue.engine != settings.engine, active == nil, current == nil, queue.isEmpty,
+        phase != .starting
+      {
+        let p = pipeline
+        Task { await p.local.releaseIfIdle() }
+      }
       if oldValue.interfaceLanguage != settings.interfaceLanguage {
         reloadModels()
         for i in history.indices {
@@ -80,7 +86,7 @@ import ServiceManagement
     idleRelease = Task { [weak self, idleDelay] in
       do { try await Task.sleep(for: idleDelay, tolerance: idleDelay / 10) } catch { return }
       guard let self, active == nil, current == nil, queue.isEmpty, phase != .starting else { return }
-      await pipeline.local.releaseIfIdle()
+      if !(await pipeline.local.releaseIfIdle()) { scheduleRelease() }
     }
   }
 
@@ -248,7 +254,7 @@ import ServiceManagement
     source.setEventHandler { action() }
     source.resume()
   }
-  public func start() {
+  public func start(preload shouldPreload: Bool = true) {
     guard !running else { return }
     running = true
     let monitor = makePressure(.global())
@@ -257,11 +263,13 @@ import ServiceManagement
     Self.observePressure(monitor) {
       Task {
         await local.clear()
+        Voice.releaseVAD()
+        await MainActor.run { Delivery.clearKept(.general) }
         onPressure?()
       }
     }
     pressure = monitor
-    if settings.engine == .parakeetV3 { preload() }
+    if shouldPreload, settings.engine == .parakeetV3 { preload() }
     recover()
     if let permissions { microphonePermission = permissions() } else { refreshPermissions() }
 
@@ -315,9 +323,17 @@ import ServiceManagement
     idleRelease?.cancel()
     generation = UUID()
     watchdog?.cancel()
-    if let dayObserver { NotificationCenter.default.removeObserver(dayObserver) }
-    if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
+    if let dayObserver {
+      NotificationCenter.default.removeObserver(dayObserver)
+      self.dayObserver = nil
+    }
+    if let wakeObserver {
+      NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+      self.wakeObserver = nil
+    }
     hotkeys.stop()
+    draining = nil
+    Delivery.clearKept(.general)
     capture.stopped.store(true, ordering: .relaxed)
     opening?.cancel()
     let input = capture
@@ -339,6 +355,7 @@ import ServiceManagement
     let local = pipeline.local
     Task.detached(priority: .userInitiated) {
       await local.clear()
+      Voice.releaseVAD()
       done.signal()
     }
     if done.wait(timeout: .now() + 4) == .timedOut { report("shutdown", Store.failure) }

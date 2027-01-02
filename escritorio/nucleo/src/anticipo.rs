@@ -17,7 +17,15 @@ use std::{
 pub struct Anticipo(Mutex<HashMap<[u8; 32], Parte>>);
 
 fn huella(x: &[f32]) -> [u8; 32] {
-    Sha256::digest(audio::bytes(x)).into()
+    let mut suma = Sha256::new();
+    let mut buf = [0u8; 4096];
+    for trozo in x.chunks(1024) {
+        for (dst, v) in buf.chunks_exact_mut(4).zip(trozo) {
+            dst.copy_from_slice(&v.to_le_bytes());
+        }
+        suma.update(&buf[..trozo.len() * 4]);
+    }
+    suma.finalize().into()
 }
 
 impl Anticipo {
@@ -52,11 +60,12 @@ impl Anticipo {
             let mut datos = Vec::new();
             f.take(91 * audio::BYTES).read_to_end(&mut datos)?;
             let x = audio::muestras(&datos);
-            let Some(pieza) = audio::trozos(&x, 90, false).into_iter().next() else { return Ok(()) };
+            let Some(rango) = audio::rangos(&x, 90, false).into_iter().next() else { return Ok(()) };
+            let pieza = &x[rango];
             if pieza.len() >= x.len() {
                 return Ok(());
             }
-            let a = voz::analizar(&pieza, Some(options.engine));
+            let a = voz::analizar(pieza, Some(options.engine));
             if a.revisar {
                 return Ok(());
             }
@@ -75,7 +84,7 @@ impl Anticipo {
                 if r.text.is_empty() || r.review {
                     return Ok(());
                 }
-                self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(huella(&pieza), r);
+                self.0.lock().unwrap_or_else(|e| e.into_inner()).insert(huella(pieza), r);
             }
             offset += pieza.len() as u64 * 4;
         }

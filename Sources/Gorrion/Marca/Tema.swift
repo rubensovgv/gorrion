@@ -61,17 +61,24 @@ enum Acento: String, CaseIterable {
 
     @MainActor private static let elegido = Elegido()
     @MainActor static var actual: Acento { elegido.acento }
-    @MainActor static func seguir(_ modelo: any GorrionModel) { elegido.modelo = modelo; elegido.leer() }
+    @MainActor static func seguir(_ modelo: any GorrionModel) { elegido.seguir(modelo) }
 
     @MainActor @Observable
     fileprivate final class Elegido {
         var acento = Acento.naranja
         @ObservationIgnored weak var modelo: (any GorrionModel)?
+        @ObservationIgnored private var generacion = 0
 
-        func leer() {
-            guard let modelo else { return }
+        func seguir(_ modelo: any GorrionModel) {
+            self.modelo = modelo
+            generacion += 1
+            leer(generacion)
+        }
+
+        private func leer(_ n: Int) {
+            guard n == generacion, let modelo else { return }
             let a = withObservationTracking { Acento.de(modelo.settings.accent) } onChange: { [weak self] in
-                Task { @MainActor in self?.leer() }
+                Task { @MainActor in self?.leer(n) }
             }
             if a != acento { acento = a }
         }
@@ -114,10 +121,33 @@ enum Recursos {
     }
 
     @MainActor private static var cache: [String: NSImage] = [:]
+    @MainActor private static var barraCache: NSImage?
     @MainActor static func imagen(_ nombre: String) -> NSImage {
         if let i = cache[nombre] { return i }
         let i = url(nombre, "png", carpeta: "Ave").flatMap { NSImage(contentsOf: $0) } ?? NSImage()
         cache[nombre] = i
         return i
+    }
+
+    @MainActor static func iconoBarra() -> NSImage {
+        if let barraCache { return barraCache }
+        guard let original = url("tinta", "png", carpeta: "Ave").flatMap({ NSImage(contentsOf: $0) }) else {
+            return NSImage()
+        }
+        let alto: CGFloat = 18
+        let ancho = max(1, (original.size.width / max(original.size.height, 1) * alto).rounded())
+        let miniatura = NSImage(size: NSSize(width: ancho, height: alto))
+        miniatura.lockFocus()
+        NSGraphicsContext.current?.imageInterpolation = .high
+        original.draw(in: NSRect(x: 0, y: 0, width: ancho, height: alto), from: .zero, operation: .copy, fraction: 1)
+        miniatura.unlockFocus()
+        barraCache = miniatura
+        return miniatura
+    }
+
+    @MainActor static func limpiarVentana() {
+        for clave in ["escritorio", "escritorio-claro", "marca", "marca-medio", "marca-abierto"] {
+            cache.removeValue(forKey: clave)
+        }
     }
 }

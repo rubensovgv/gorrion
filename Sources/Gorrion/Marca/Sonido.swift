@@ -60,7 +60,7 @@ final class Sonido {
 }
 
 @MainActor
-final class Sintonia {
+final class Sintonia: NSObject, NSSoundDelegate {
     private var toma: NSSound?
 
     static func archivo(_ nombre: String) -> URL? { Recursos.url(nombre, "m4a", carpeta: "Sonidos") }
@@ -74,9 +74,23 @@ final class Sintonia {
     private func toca(_ nombre: String, _ ajustes: AppSettings) {
         para()
         toma = Self.archivo(nombre).flatMap { NSSound(contentsOf: $0, byReference: false) }
+        toma?.delegate = self
         toma?.volume = min(1, 2 * Sonido.ganancia(ajustes.soundVolume))
         toma?.play()
     }
 
-    func para() { toma?.stop(); toma = nil }
+    func para() {
+        toma?.delegate = nil
+        toma?.stop()
+        toma = nil
+    }
+
+    nonisolated func sound(_ sound: NSSound, didFinishPlaying flag: Bool) {
+        Task { @MainActor [weak self] in
+            if self?.toma === sound {
+                sound.delegate = nil
+                self?.toma = nil
+            }
+        }
+    }
 }

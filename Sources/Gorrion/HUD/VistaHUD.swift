@@ -183,14 +183,16 @@ struct CajaConsola<Contenido: View, Teclas: View>: View {
 extension EnvironmentValues {
     /// Solo lo ponen las muestras de Apariencia; la isla real no se para nunca.
     @Entry var muestraParada = false
+    @Entry var ritmoMuestra: Double = 24
 }
 
 struct OndaHUD: View {
     let medidor: any AudioMeter
     var alto: CGFloat = 22
     @Environment(\.muestraParada) private var parada
+    @Environment(\.ritmoMuestra) private var ritmo
     var body: some View {
-        Lienzo(parado: parada) { c, tam, _ in
+        Lienzo(ritmo: ritmo, parado: parada) { c, tam, _ in
             let paso: CGFloat = 4, ancho: CGFloat = 2
             let v = medidor.levels(count: min(80, Int(tam.width / paso)))
             for (i, nivel) in v.enumerated() {

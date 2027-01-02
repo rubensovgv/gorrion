@@ -36,6 +36,7 @@ pub struct Isla {
     atomos: Atomos,
     lugar: Option<(i32, i32, u32, u32)>,
     recorte: Vec<[i32; 4]>,
+    es_compuesto: bool,
 }
 
 impl Isla {
@@ -107,7 +108,7 @@ impl Isla {
                 }
             })
             .ok()?;
-        Some(Self { con, raiz, ventana, lapiz, fondo, compositor, atomos, lugar: None, recorte: Vec::new() })
+        Some(Self { con, raiz, ventana, lapiz, fondo, compositor, atomos, lugar: None, recorte: Vec::new(), es_compuesto: false })
     }
 
     fn escala(&self) -> f32 {
@@ -210,10 +211,13 @@ impl Isla {
     fn volcar(&mut self, x: i32, y: i32, w: u32, h: u32, puntos: &[u32]) -> Option<()> {
         let c = &self.con;
         let nueva = self.lugar.is_none();
+        if nueva {
+            self.es_compuesto = self.compuesto();
+        }
         if self.lugar != Some((x, y, w, h)) {
             c.configure_window(self.ventana, &ConfigureWindowAux::new().x(x).y(y).width(w).height(h)).ok()?;
         }
-        let corte = if self.compuesto() { 1 } else { 128 };
+        let corte = if self.es_compuesto { 1 } else { 128 };
         let recorte = franjas(w, h, puntos, corte);
         if nueva || recorte != self.recorte {
             let modo = if corte == 1 { shape::SK::INPUT } else { shape::SK::BOUNDING };

@@ -283,7 +283,6 @@ impl Altavoz for Audio {
 
     fn sonar(&self, x: &[f32], ritmo: usize, volumen: f32, seguir: &mut dyn FnMut(usize) -> bool) -> Res<()> {
         let mut c = Cable::abrir()?;
-        let bytes: Vec<u8> = x.iter().flat_map(|v| (v * volumen).to_le_bytes()).collect();
         let mut props = pa::Props::new();
         props.set(pa::Prop::MediaName, c"Gorrión");
         let largo = (ritmo * 4 / 10) as u32;
@@ -304,22 +303,27 @@ impl Altavoz for Audio {
                 ..Default::default()
             }))?;
         let inicio = Instant::now();
-        let mut enviado = 0;
-        let enviar = |c: &mut Cable, n: usize, enviado: &mut usize| -> Res<()> {
-            let hasta = (*enviado + n / 4 * 4).min(bytes.len());
-            if hasta > *enviado {
-                let trozo = &bytes[*enviado..hasta];
-                let d = pa::Descriptor { length: trozo.len() as u32, channel: flujo.channel, offset: 0, flags: pa::DescriptorFlags::empty() };
+        let mut enviado = 0usize;
+        let mut buf: Vec<u8> = Vec::new();
+        let mut enviar = |c: &mut Cable, n: usize, enviado: &mut usize| -> Res<()> {
+            let muestras = (n / 4).min(x.len() - *enviado);
+            if muestras > 0 {
+                buf.clear();
+                buf.reserve(muestras * 4);
+                for &v in &x[*enviado..*enviado + muestras] {
+                    buf.extend_from_slice(&(v * volumen).to_le_bytes());
+                }
+                let d = pa::Descriptor { length: buf.len() as u32, channel: flujo.channel, offset: 0, flags: pa::DescriptorFlags::empty() };
                 pa::write_descriptor(c.toma.get_mut(), &d).map_err(roto)?;
-                c.toma.get_mut().write_all(trozo).map_err(roto)?;
-                *enviado = hasta;
+                c.toma.get_mut().write_all(&buf).map_err(roto)?;
+                *enviado += muestras;
             }
             Ok(())
         };
         enviar(&mut c, flujo.requested_bytes as usize, &mut enviado)?;
         loop {
             let i = ((inicio.elapsed().as_secs_f64() - 0.05).max(0.0) * ritmo as f64) as usize;
-            if !seguir(i.min(enviado / 4)) || i >= x.len() + ritmo / 20 {
+            if !seguir(i.min(enviado)) || i >= x.len() + ritmo / 20 {
                 return Ok(());
             }
             while c.hay(20) {

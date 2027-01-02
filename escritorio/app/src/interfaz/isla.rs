@@ -140,6 +140,7 @@ pub struct Isla {
     pulso: Pulso,
     e: f32,
     parada: bool,
+    ritmo: f32,
 }
 
 fn pixel(e: f32) -> FontId {
@@ -358,7 +359,7 @@ impl Isla {
     }
 
     fn nueva(fondo: Fondo, cuerpo: Cuerpo, pulso: Pulso, e: f32) -> Self {
-        Self { tam: Vec2::ZERO, rotulo: String::new(), fondo, cuerpo, antes: None, mandos: Vec::new(), pulso, e, parada: false }
+        Self { tam: Vec2::ZERO, rotulo: String::new(), fondo, cuerpo, antes: None, mandos: Vec::new(), pulso, e, parada: false, ritmo: 1.0 }
     }
 
     fn con(mut self, antes: Option<Mando>, mandos: Vec<Mando>) -> Self {
@@ -373,6 +374,11 @@ impl Isla {
 
     pub fn parada(mut self, si: bool) -> Self {
         self.parada = si;
+        self
+    }
+
+    pub fn ritmo(mut self, factor: f32) -> Self {
+        self.ritmo = factor;
         self
     }
 
@@ -561,7 +567,7 @@ impl Isla {
         let canta = matches!(self.pulso, Pulso::Graba(_)) && !quieto() && !self.parada;
         let i = if canta { boca(&voz(3)) } else { 0 };
         if canta {
-            animar(ui, 14.0);
+            animar(ui, 14.0 * self.ritmo);
         }
         let tam = vec2(36.5, 36.0) * e;
         let sitio = Rect::from_min_size(pos2(caja.center().x - tam.x / 2.0, caja.top() + if i == 2 { 2.5 } else { 3.5 } * e), tam);
@@ -593,11 +599,11 @@ impl Isla {
                 let i = if canta { boca(&voz(3)) } else { 0 };
                 let mut o = 1.0;
                 if canta {
-                    animar(ui, 14.0);
+                    animar(ui, 14.0 * self.ritmo);
                 } else if let Pulso::Trabaja(s) = self.pulso {
                     o = if quieto() { 0.7 } else { 0.8 + 0.2 * (s * 6.0).cos() as f32 };
                     if !quieto() {
-                        animar(ui, 30.0);
+                        animar(ui, 30.0 * self.ritmo);
                     }
                 }
                 let lado = 56.0 * e;
@@ -618,7 +624,7 @@ impl Isla {
             }
             Trozo::Onda(_, alto) => {
                 if !self.parada {
-                    animar(ui, 24.0);
+                    animar(ui, 24.0 * self.ritmo);
                 }
                 onda(p, Rect::from_min_max(pos2(z.left(), c.y - alto * e / 2.0), pos2(z.right(), c.y + alto * e / 2.0)), voz, e);
             }
@@ -657,14 +663,14 @@ impl Isla {
                 let parte = 0.06 + 0.94 * (v.iter().sum::<f32>() / v.len().max(1) as f32 * 1.3).min(1.0);
                 arco(p, c, radio, PI / 2.0 - parte * PI, PI / 2.0 + parte * PI, trazo(acento()));
                 if !self.parada {
-                    animar(ui, 24.0);
+                    animar(ui, 24.0 * self.ritmo);
                 }
             }
             Pulso::Trabaja(s) => {
                 let giro = if quieto() { PI / 2.0 } else { PI / 2.0 + (s * 300.0).to_radians() as f32 };
                 arco(p, c, radio, giro - 0.22 * PI, giro + 0.22 * PI, trazo(LUZ));
                 if !quieto() {
-                    animar(ui, 30.0);
+                    animar(ui, 30.0 * self.ritmo);
                 }
             }
         }
@@ -677,7 +683,7 @@ impl Isla {
             Pulso::Graba(_) => {
                 let v = voz(N / 2);
                 if !self.parada {
-                    animar(ui, 24.0);
+                    animar(ui, 24.0 * self.ritmo);
                 }
                 (0..N)
                     .map(|i| {

@@ -20,14 +20,16 @@ gorrion-motor = { path = "../motor" }
 gorrion-nucleo = { path = "../nucleo" }
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 egui = { version = "0.38", default-features = false }
-egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "clipboard", "wayland", "x11"] }
+egui-winit = { version = "0.38", default-features = false, features = ["accesskit", "clipboard"] }
 image = { version = "0.25", default-features = false, features = ["png"] }
 softbuffer = "0.4"
 uuid = "1"
-winit = { version = "0.30", default-features = false, features = ["rwh_06", "x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 dirs = "7"
+egui-winit = { version = "0.38", default-features = false, features = ["wayland", "x11"] }
+winit = { version = "0.30", default-features = false, features = ["x11", "wayland", "wayland-dlopen", "wayland-csd-adwaita"] }
 ksni = { version = "0.3", default-features = false, features = ["blocking", "async-io"] }
 libc = "0.2"
 pulseaudio = "0.3"

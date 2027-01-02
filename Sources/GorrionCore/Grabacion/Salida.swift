@@ -1,6 +1,7 @@
 import AudioToolbox
 import CoreAudio
 import Foundation
+import GorrionSeguro
 
 struct OutputState: Sendable {
   var uid: String
@@ -33,8 +34,12 @@ final class MacOutput: AudioOutput, @unchecked Sendable {
   private let stereo = kAudioHardwareServiceDeviceProperty_VirtualMainBalance
   private let silence = kAudioDevicePropertyMute
   private let scope = kAudioDevicePropertyScopeOutput
-  private var listeners = [() -> Void]()
+  private var listeners = [GorrionOyente]()
   private let callbacks = DispatchQueue(label: "Gorrion.output.events")
+  deinit {
+    listeners.forEach { $0.quitar() }
+    listeners.removeAll()
+  }
   private func address(_ key: UInt32) -> AudioObjectPropertyAddress {
     AudioObjectPropertyAddress(
       mSelector: key,
@@ -110,15 +115,18 @@ final class MacOutput: AudioOutput, @unchecked Sendable {
     return AudioObjectSetPropertyData(id, &a, 0, nil, 4, &v) == noErr
   }
   func observe(_ states: [OutputState]?, change: @escaping @Sendable () -> Void) {
-    listeners.forEach { $0() }
+    listeners.forEach { $0.quitar() }
     listeners.removeAll()
     guard let states else { return }
+    var seen = Set<UInt64>()
     func listen(_ id: UInt32, _ key: UInt32) {
-      var a = address(key)
-      let block: AudioObjectPropertyListenerBlock = { _, _ in change() }
-      let queue = callbacks
-      if AudioObjectAddPropertyListenerBlock(id, &a, queue, block) == noErr {
-        listeners.append { AudioObjectRemovePropertyListenerBlock(id, &a, queue, block) }
+      let a = address(key)
+      let tag = (UInt64(id) << 32) | UInt64(a.mSelector)
+      guard seen.insert(tag).inserted else { return }
+      if let oyente = GorrionOyente(
+        objeto: id, selector: a.mSelector, ambito: a.mScope, cola: callbacks, accion: change)
+      {
+        listeners.append(oyente)
       }
     }
     listen(1, kAudioHardwarePropertyDefaultOutputDevice)

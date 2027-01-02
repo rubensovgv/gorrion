@@ -98,10 +98,10 @@ extension LiveGorrion {
     saveHistory(removing: id)
   }
   var last: String? { history.first { !$0.text.isEmpty }?.text }
-  public func copyLast() { if let last { _ = Delivery.copy(last) } }
+  public func copyLast() { if let last { _ = Delivery.copyPlain(last) } }
   public func copy(_ id: UUID) {
     if let text = history.first(where: { $0.id == id })?.text, !text.isEmpty {
-      _ = Delivery.copy(text)
+      _ = Delivery.copyPlain(text)
     }
   }
   public func pasteLast() {

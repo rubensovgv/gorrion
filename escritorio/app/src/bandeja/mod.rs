@@ -6,7 +6,10 @@ use gorrion_nucleo::{
     contrato::{DictationPhase, EngineID, Estado, ShortcutAction},
     idioma::t,
 };
-use std::sync::{Arc, Mutex};
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex, OnceLock},
+};
 use uuid::Uuid;
 
 #[cfg(target_os = "linux")]
@@ -127,7 +130,33 @@ pub fn menu(e: &Estado) -> Vec<Linea> {
 pub fn huella(e: &Estado) -> u64 {
     use std::hash::{DefaultHasher, Hash, Hasher};
     let mut h = DefaultHasher::new();
-    format!("{:?}", menu(e)).hash(&mut h);
+    grabando(e).hash(&mut h);
+    (e.settings.interface_language as u8).hash(&mut h);
+    e.capabilities.shortcuts_by_desktop.hash(&mut h);
+    for a in [ShortcutAction::Toggle, ShortcutAction::PasteLast] {
+        if e.capabilities.shortcuts_by_desktop {
+            e.shortcut_labels.get(&a).hash(&mut h);
+        } else if let Some(s) = e.shortcuts.get(&a) {
+            (
+                &s.code,
+                s.modifiers.ctrl,
+                s.modifiers.alt,
+                s.modifiers.shift,
+                s.modifiers.meta,
+            )
+                .hash(&mut h);
+        }
+    }
+    e.settings.engine.raw().hash(&mut h);
+    for m in EngineID::ALL {
+        sirve(e, m).hash(&mut h);
+    }
+    for item in e.history.iter().filter(|x| !x.text.is_empty()).take(9) {
+        (item.id, item.created.timestamp(), item.text.len()).hash(&mut h);
+        for c in item.text.chars().take(48) {
+            c.hash(&mut h);
+        }
+    }
     h.finish()
 }
 
@@ -161,19 +190,28 @@ impl Icono {
     }
 
     pub fn puntos(self, lado: u32, reposo: [u8; 3]) -> Vec<[u8; 4]> {
+        static ALFA: OnceLock<Mutex<HashMap<u32, Vec<u8>>>> = OnceLock::new();
         let c = if self.graba { self.color } else { reposo };
-        let Some(i) = tema::original("tinta") else { return vec![[0; 4]; (lado * lado) as usize] };
-        let k = lado as f32 / i.width().max(i.height()) as f32;
-        let (w, h) = ((i.width() as f32 * k) as u32, (i.height() as f32 * k) as u32);
-        let i = tema::reescalar(i, w, h);
-        let (dx, dy) = ((lado - i.width().min(lado)) / 2, (lado - i.height().min(lado)) / 2);
-        (0..lado * lado)
-            .map(|n| {
-                let (x, y) = ((n % lado).wrapping_sub(dx), (n / lado).wrapping_sub(dy));
-                let a = if x < i.width() && y < i.height() { i.get_pixel(x, y).0[3] } else { 0 };
-                [c[0], c[1], c[2], a]
-            })
-            .collect()
+        let tabla = ALFA.get_or_init(Default::default);
+        let mascara = {
+            let mut g = tabla.lock().unwrap_or_else(|e| e.into_inner());
+            g.entry(lado)
+                .or_insert_with(|| {
+                    let Some(i) = tema::original("tinta") else { return vec![0; (lado * lado) as usize] };
+                    let k = lado as f32 / i.width().max(i.height()) as f32;
+                    let (w, h) = ((i.width() as f32 * k) as u32, (i.height() as f32 * k) as u32);
+                    let i = tema::reescalar(i, w, h);
+                    let (dx, dy) = ((lado - i.width().min(lado)) / 2, (lado - i.height().min(lado)) / 2);
+                    (0..lado * lado)
+                        .map(|n| {
+                            let (x, y) = ((n % lado).wrapping_sub(dx), (n / lado).wrapping_sub(dy));
+                            if x < i.width() && y < i.height() { i.get_pixel(x, y).0[3] } else { 0 }
+                        })
+                        .collect()
+                })
+                .clone()
+        };
+        mascara.into_iter().map(|a| [c[0], c[1], c[2], a]).collect()
     }
 }
 

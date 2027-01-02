@@ -15,17 +15,37 @@ struct Asset: Sendable {
   let hash: String
   let url: String
   func valid(_ file: URL) -> Bool {
-    guard let data = try? Data(contentsOf: file, options: .mappedIfSafe), data.count == bytes else {
-      return false
+    let fd = open(file.path, O_RDONLY)
+    guard fd >= 0 else { return false }
+    defer { close(fd) }
+    var st = stat()
+    guard fstat(fd, &st) == 0, st.st_size == bytes else { return false }
+    var hasher = SHA256()
+    var buf = [UInt8](repeating: 0, count: 1_048_576)
+    var total: Int64 = 0
+    while true {
+      let n = buf.withUnsafeMutableBytes { raw -> Int in
+        guard let base = raw.baseAddress else { return -1 }
+        while true {
+          let r = Darwin.read(fd, base, raw.count)
+          if r < 0 && errno == EINTR { continue }
+          return r
+        }
+      }
+      if n < 0 { return false }
+      if n == 0 { break }
+      total += Int64(n)
+      hasher.update(data: buf.prefix(n))
     }
-    return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == hash
+    guard total == bytes else { return false }
+    return hasher.finalize().map { String(format: "%02x", $0) }.joined() == hash
   }
 }
 struct Catalog: Sendable {
   static let home = FileManager.default.homeDirectoryForCurrentUser
   static let standard = home.appendingPathComponent("Library/Application Support/Gorrion")
   let root: URL
-  var session = URLSession.shared
+  var session = Network.session
   var assets: [Asset]?
   func folder(_ id: EngineID) -> URL { root.appendingPathComponent("Models/" + id.rawValue) }
   func path(_ id: EngineID) -> URL {

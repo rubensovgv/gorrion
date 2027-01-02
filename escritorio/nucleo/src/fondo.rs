@@ -56,6 +56,7 @@ struct Obra {
     ignorado: bool,
     esperan: Vec<Sender<()>>,
     listo: Option<Sender<()>>,
+    pausa_recuperar: u64,
 }
 
 impl Fondo {
@@ -73,6 +74,7 @@ impl Fondo {
             ignorado: false,
             esperan: Vec::new(),
             listo: None,
+            pausa_recuperar: 3,
         };
         thread::Builder::new().name("fondo".into()).spawn(move || obra.vivir(rx)).ok();
         Self { ordenes: tx, factor }
@@ -123,12 +125,13 @@ impl Obra {
             let espera = if self.sesion.is_some() {
                 Duration::from_millis(250)
             } else if !self.guardado.is_empty() {
-                Duration::from_secs(3)
+                Duration::from_secs(self.pausa_recuperar)
             } else {
                 Duration::from_secs(86400)
             };
             match ordenes.recv_timeout(espera) {
                 Ok(Orden::Empezar(id, modo, listo)) => {
+                    self.pausa_recuperar = 3;
                     self.sesion = Some(id);
                     self.modo = modo;
                     self.listo = Some(listo);
@@ -149,7 +152,19 @@ impl Obra {
                     return;
                 }
                 Err(RecvTimeoutError::Timeout) if self.sesion.is_some() => self.vigilar(),
-                Err(RecvTimeoutError::Timeout) => self.recuperar(),
+                Err(RecvTimeoutError::Timeout) => {
+                    self.recuperar();
+                    self.pausa_recuperar = if self.guardado.is_empty() {
+                        3
+                    } else {
+                        match self.pausa_recuperar {
+                            0..=3 => 10,
+                            4..=10 => 30,
+                            11..=30 => 120,
+                            _ => 300,
+                        }
+                    };
+                }
                 Err(RecvTimeoutError::Disconnected) => {
                     self.terminar();
                     return;

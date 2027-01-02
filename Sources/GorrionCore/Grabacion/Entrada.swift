@@ -11,8 +11,12 @@ struct Forma: Equatable, Sendable {
 protocol Fuente: AnyObject, Sendable {
   var device: AudioDeviceID { get }
   var sana: Bool { get }
+  func activar(ventana: Double) -> Bool
   func vaciar()
   func stop()
+}
+extension Fuente {
+  func activar(ventana: Double) -> Bool { false }
 }
 extension Devices {
   static func lista(
@@ -49,14 +53,20 @@ extension Devices {
     get(id, kAudioDevicePropertyTransportType, UInt32(0))
   }
   static func wireless(_ id: AudioDeviceID) -> Bool {
-    let kind = transport(id)
-    if kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE {
-      return true
+    var seen = Set<AudioDeviceID>()
+    let all = Set(ids)
+    func check(_ current: AudioDeviceID) -> Bool {
+      guard seen.insert(current).inserted else { return false }
+      let kind = transport(current)
+      if kind == kAudioDeviceTransportTypeBluetooth || kind == kAudioDeviceTransportTypeBluetoothLE {
+        return true
+      }
+      guard kind == kAudioDeviceTransportTypeAggregate else { return false }
+      return lista(
+        current, kAudioAggregateDevicePropertyActiveSubDeviceList, kAudioObjectPropertyScopeGlobal
+      ).contains { $0 != current && all.contains($0) && check($0) }
     }
-    guard kind == kAudioDeviceTransportTypeAggregate else { return false }
-    return lista(
-      id, kAudioAggregateDevicePropertyActiveSubDeviceList, kAudioObjectPropertyScopeGlobal
-    ).contains { $0 != id && ids.contains($0) && wireless($0) }
+    return check(id)
   }
   // ARQUITECTURA: un micro Bluetooth o el del iPhone no se dejan abiertos en espera; el primero deja
   // los auriculares en modo llamada y el segundo mantiene ocupado el teléfono.
@@ -103,12 +113,14 @@ final class Entrada: Fuente, @unchecked Sendable {
   private let cambio: @Sendable () -> Void
   private let perdida: (@Sendable () -> Void)?
   private let trozo: Int
-  private let scratch: UnsafeMutablePointer<Float>
+  private let scratch: UnsafeMutablePointer<Float>?
+  private let buffer: AVAudioPCMBuffer
   private var entregado = false
   private var avisado: UInt64 = 0
-  private var oyentes = [() -> Void]()
+  private var oyentes = [GorrionOyente]()
   static func trozo(_ rate: Double, _ seconds: Double) -> Int { max(64, Int(rate * seconds)) }
   static func format(_ forma: Forma) -> AVAudioFormat? {
+    guard forma.total > 0 else { return nil }
     let channels = UInt32(forma.total)
     if channels <= 2 {
       return AVAudioFormat(standardFormatWithSampleRate: forma.rate, channels: channels)
@@ -121,12 +133,16 @@ final class Entrada: Fuente, @unchecked Sendable {
   }
   init(
     device: AudioDeviceID, forma known: Forma? = nil, trozo seconds: Double = 0.1,
-    eco: Bool = false, bloque: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
+    eco: Bool = false, espera: Bool = false,
+    bloque: @escaping @Sendable (AVAudioPCMBuffer) -> Void,
     perdida: (@Sendable () -> Void)? = nil, cambio: @escaping @Sendable () -> Void
   ) throws {
     guard let forma = known ?? Devices.forma(device), let format = Self.format(forma) else {
       throw Devices.unavailable
     }
+    let trozo = Self.trozo(forma.rate, seconds)
+    guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(trozo))
+    else { throw Devices.unavailable }
     let relevo = Relevo()
     self.device = device
     self.forma = forma
@@ -134,44 +150,42 @@ final class Entrada: Fuente, @unchecked Sendable {
     self.bloque = bloque
     self.cambio = cambio
     self.perdida = perdida
-    trozo = Self.trozo(forma.rate, seconds)
-    scratch = .allocate(capacity: trozo * forma.total)
+    self.trozo = trozo
+    self.buffer = buffer
+    let scratch: UnsafeMutablePointer<Float>? =
+      forma.total > 1 ? .allocate(capacity: trozo * forma.total) : nil
+    self.scratch = scratch
     do {
       nucleo = try GorrionEntrada(
         dispositivo: device, canales: forma.canales.map { NSNumber(value: $0) },
         capacidad: UInt(forma.rate * 3), eco: eco ? UInt(forma.rate) : 0, cola: cola,
         llegada: { relevo.llamar() })
     } catch {
-      scratch.deallocate()
+      scratch?.deallocate()
       throw error
     }
+    nucleo.enEspera = espera
     nucleo.umbral = UInt(min(trozo, Self.trozo(forma.rate, 0.02)))
     relevo.poner { [weak self] in self?.entrega(false) }
   }
   deinit {
     quitarOyentes()
     nucleo.parar()
-    scratch.deallocate()
+    scratch?.deallocate()
   }
   private func escuchar(
     _ id: AudioObjectID, _ selector: AudioObjectPropertySelector,
     _ scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal
   ) {
-    var a = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: 0)
-    let cambio = cambio
-    let block: AudioObjectPropertyListenerBlock = { _, _ in cambio() }
-    let queue = Self.eventos
-    if AudioObjectAddPropertyListenerBlock(id, &a, queue, block) == noErr {
-      let address = a
-      oyentes.append {
-        var copy = address
-        AudioObjectRemovePropertyListenerBlock(id, &copy, queue, block)
-      }
+    if let oyente = GorrionOyente(
+      objeto: id, selector: selector, ambito: scope, cola: Self.eventos, accion: cambio)
+    {
+      oyentes.append(oyente)
     }
   }
   private func quitarOyentes() {
-    oyentes.forEach { $0() }
-    oyentes = []
+    oyentes.forEach { $0.quitar() }
+    oyentes.removeAll()
   }
   // CRÍTICO: los oyentes se instalan antes de arrancar y el formato se relee después; un micro
   // Bluetooth puede cambiar de frecuencia al entrar en modo llamada.
@@ -206,7 +220,20 @@ final class Entrada: Fuente, @unchecked Sendable {
     quitarOyentes()
     nucleo.callar()
     nucleo.parar()
-    cola.sync { entrega(true) }
+    if !nucleo.enEspera { cola.sync { entrega(true) } }
+  }
+  // ARQUITECTURA: al adoptar una entrada en espera se conserva 0,3 s del anillo C y se deja el
+  // umbral justo por encima para que el siguiente ciclo real lo vuelque sin haber tocado Swift en reposo.
+  func activar(ventana seconds: Double) -> Bool {
+    let ultimo = nucleo.ultimo
+    let fresh = seconds > 0 && ultimo > 0 && ProcessInfo.processInfo.systemUptime - ultimo < seconds
+    let mantener = fresh ? UInt(forma.rate * 0.3) : 0
+    let paso = UInt(min(trozo, Self.trozo(forma.rate, 0.02)))
+    cola.sync {
+      entregado = false
+      nucleo.activarConVentana(mantener, umbral: paso)
+    }
+    return fresh
   }
   // ARQUITECTURA: tras vaciar, el siguiente trozo sale en cuanto hay 20 ms; así una toma que adopta
   // la espera tiene su primer bloque al momento.
@@ -218,6 +245,7 @@ final class Entrada: Fuente, @unchecked Sendable {
     }
   }
   private func entrega(_ final: Bool) {
+    guard !nucleo.enEspera else { return }
     let total = forma.total
     let perdidos = nucleo.perdidos
     if perdidos != avisado {
@@ -229,21 +257,26 @@ final class Entrada: Fuente, @unchecked Sendable {
       let hay = Int(nucleo.disponibles)
       let minimo = entregado ? trozo : Int(nucleo.umbral)
       let n = min(trozo, hay)
-      guard n > 0, final || hay >= minimo,
-        let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(n))
-      else { return }
-      let leidos = Int(nucleo.leer(scratch, marcos: UInt(n)))
-      guard leidos > 0, let channels = buffer.floatChannelData else { return }
-      buffer.frameLength = AVAudioFrameCount(leidos)
-      for c in 0..<total {
-        let target = channels[c]
-        for f in 0..<leidos { target[f] = scratch[f * total + c] }
+      guard n > 0, final || hay >= minimo, let channels = buffer.floatChannelData else { return }
+      let leidos: Int
+      if total == 1 {
+        leidos = Int(nucleo.leer(channels[0], marcos: UInt(n)))
+      } else if let scratch {
+        leidos = Int(nucleo.leer(scratch, marcos: UInt(n)))
+        for c in 0..<total {
+          let target = channels[c]
+          for f in 0..<leidos { target[f] = scratch[f * total + c] }
+        }
+      } else {
+        return
       }
+      guard leidos > 0 else { return }
+      buffer.frameLength = AVAudioFrameCount(leidos)
       if !entregado {
         entregado = true
         nucleo.umbral = UInt(trozo)
       }
-      bloque(buffer)
+      autoreleasepool { bloque(buffer) }
     }
   }
 }
@@ -251,25 +284,23 @@ final class Entrada: Fuente, @unchecked Sendable {
 // haya ninguna captura abierta.
 final class Vigia: @unchecked Sendable {
   private static let eventos = DispatchQueue(label: "Gorrion.vigia", qos: .utility)
-  private var oyentes = [() -> Void]()
+  private var oyentes = [GorrionOyente]()
   init(
     _ selectors: [AudioObjectPropertySelector] = [
       kAudioHardwarePropertyDevices, kAudioHardwarePropertyDefaultInputDevice,
     ], _ cambio: @escaping @Sendable () -> Void
   ) {
     for selector in selectors {
-      var a = AudioObjectPropertyAddress(
-        mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
-      let block: AudioObjectPropertyListenerBlock = { _, _ in cambio() }
-      let queue = Self.eventos
-      if AudioObjectAddPropertyListenerBlock(1, &a, queue, block) == noErr {
-        let address = a
-        oyentes.append {
-          var copy = address
-          AudioObjectRemovePropertyListenerBlock(1, &copy, queue, block)
-        }
+      if let oyente = GorrionOyente(
+        objeto: 1, selector: selector, ambito: kAudioObjectPropertyScopeGlobal,
+        cola: Self.eventos, accion: cambio)
+      {
+        oyentes.append(oyente)
       }
     }
   }
-  deinit { oyentes.forEach { $0() } }
+  deinit {
+    oyentes.forEach { $0.quitar() }
+    oyentes.removeAll()
+  }
 }

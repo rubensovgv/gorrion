@@ -76,7 +76,9 @@ enum Devices {
     guard AudioObjectGetPropertyData(1, &a, 0, nil, &size, &ids) == noErr else { return [] }
     a.mSelector = kAudioDevicePropertyStreams
     a.mScope = kAudioDevicePropertyScopeInput
-    return ids.filter { AudioObjectGetPropertyDataSize($0, &a, 0, nil, &size) == noErr && size > 0 }
+    return ids.prefix(Int(size) / 4).filter {
+      AudioObjectGetPropertyDataSize($0, &a, 0, nil, &size) == noErr && size > 0
+    }
   }
 }
 final class RecorderSink: Sendable {
@@ -121,7 +123,7 @@ final class RecorderSink: Sendable {
       do {
         try v.pending.withUnsafeBytes { try writeRaw($0, v.written) }
         v.written += UInt64(v.pending.count)
-        v.pending.removeAll(keepingCapacity: true)
+        v.pending.removeAll(keepingCapacity: v.pending.count <= 262_144)
         v.failures = 0
       } catch {
         v.failures += 1
@@ -173,9 +175,12 @@ final class Feed: Sendable {
   private let state = Mutex(State())
   var alive: Double { state.withLock { $0.alive } }
   var epoch: Int { state.withLock { $0.epoch } }
+  func push(_ x: [Float], epoch: Int) throws -> Bool {
+    try x.withUnsafeBufferPointer { try push($0, epoch: epoch) }
+  }
   // CRÍTICO: cada conexión tiene su época; un bloque tardío de la anterior no entra ni en el anillo
   // ni en el archivo. El anillo solo llega a disco delante del primer bloque real de la toma.
-  func push(_ x: [Float], epoch: Int) throws -> Bool {
+  func push(_ samples: UnsafeBufferPointer<Float>, epoch: Int) throws -> Bool {
     try state.withLock { s in
       guard epoch == s.epoch else { return false }
       s.alive = ProcessInfo.processInfo.systemUptime
@@ -185,10 +190,10 @@ final class Feed: Sendable {
           s.pending = []
           try before.withUnsafeBytes { try sink.append($0) }
         }
-        try x.withUnsafeBytes { try sink.append($0) }
+        try sink.append(UnsafeRawBufferPointer(samples))
         return true
       }
-      s.ring.append(contentsOf: x)
+      s.ring.append(contentsOf: samples)
       if s.ring.count > Self.keep { s.ring.removeFirst(s.ring.count - Self.keep) }
       return false
     }
@@ -212,6 +217,67 @@ final class Feed: Sendable {
     }
   }
 }
+// ARQUITECTURA: conversor persistente sin reset() por trozo y con un único buffer de salida
+// preasignado; evita cientos de asignaciones y discontinuidades de filtro en captura continua.
+private final class StreamResampler: @unchecked Sendable {
+  private let target = AVAudioFormat(
+    commonFormat: .pcmFormatFloat32, sampleRate: 16000, channels: 1, interleaved: false)!
+  private var inputFormat: AVAudioFormat?
+  private var converter: AVAudioConverter?
+  private var output: AVAudioPCMBuffer?
+  private let fallback = AudioConverter(sampleRate: 16000)
+
+  func convert(_ buffer: AVAudioPCMBuffer, _ body: (UnsafeBufferPointer<Float>) throws -> Void)
+    throws
+  {
+    let frames = Int(buffer.frameLength)
+    guard frames > 0 else { return }
+    let src = buffer.format
+    if src.sampleRate == 16000, src.channelCount == 1, !src.isInterleaved,
+      src.commonFormat == .pcmFormatFloat32, let ptr = buffer.floatChannelData?[0]
+    {
+      try body(UnsafeBufferPointer(start: ptr, count: frames))
+      return
+    }
+    if src.channelCount <= 2, !src.isInterleaved, src.commonFormat == .pcmFormatFloat32 {
+      if inputFormat != src || converter == nil {
+        converter = AVAudioConverter(from: src, to: target)
+        converter?.sampleRateConverterQuality = AVAudioQuality.high.rawValue
+        inputFormat = src
+      }
+      if let conv = converter {
+        let ratio = 16000.0 / src.sampleRate
+        let needed = max(256, Int(ceil(Double(frames) * ratio)) + 64)
+        if output == nil || Int(output!.frameCapacity) < needed {
+          output = AVAudioPCMBuffer(pcmFormat: target, frameCapacity: AVAudioFrameCount(needed))
+        }
+        if let out = output {
+          out.frameLength = out.frameCapacity
+          var supplied = false
+          var convError: NSError?
+          let status = conv.convert(to: out, error: &convError) { _, outStatus in
+            if supplied {
+              outStatus.pointee = .noDataNow
+              return nil
+            }
+            supplied = true
+            outStatus.pointee = .haveData
+            return buffer
+          }
+          if convError == nil, status != .error, out.frameLength > 0,
+            let ptr = out.floatChannelData?[0]
+          {
+            try body(UnsafeBufferPointer(start: ptr, count: Int(out.frameLength)))
+            return
+          }
+        }
+      }
+    }
+    let samples = try fallback.resampleBuffer(buffer)
+    try samples.withUnsafeBufferPointer(body)
+  }
+}
+
 actor Capture {
   nonisolated let meter: Meter
   nonisolated let opened = Atomic<Double>(0)
@@ -241,7 +307,7 @@ actor Capture {
   private let fondo: Fondo?
   private let session = UUID()
   private var handle: OpenFile?
-  private var converter = AudioConverter(sampleRate: 16000)
+  private var resampler = StreamResampler()
   var bluetooth = false
   private var wanted: String?
   private var revision = 0
@@ -253,6 +319,7 @@ actor Capture {
   private var exhausted = false
   private var opening = false
   private var connected = false
+  private var sealed = false
   var bluetoothDelay: Duration = .milliseconds(350)
 
   nonisolated var real: Bool { substitute == nil }
@@ -281,15 +348,18 @@ actor Capture {
   func start(
     _ url: URL, _ settings: AppSettings, failure: @escaping @MainActor @Sendable (Error) -> Void
   ) async throws {
+    guard !stopped.load(ordering: .relaxed) else { throw CancellationError() }
     self.failure = failure
     // CRÍTICO: el micro pedido se fija antes de la primera espera; si cambia mientras tanto, manda
     // el último.
     wanted = settings.microphoneID
     let ready = fondo?.start(session, settings.backgroundAudio, settings.microphoneID)
+    var created = false
     do {
       try Self.checkSpace(url.deletingLastPathComponent())
       meter.reset()
       try Data().write(to: url, options: .withoutOverwriting)
+      created = true
       let file = OpenFile(try FileHandle(forWritingTo: url))
       handle = file
       let fault = fault
@@ -300,6 +370,7 @@ actor Capture {
       let sink = sink
       if let ready { for await _ in ready {} }
       try Task.checkCancellation()
+      guard !stopped.load(ordering: .relaxed) else { throw CancellationError() }
       let device = wanted
       let waiting = standby
       standby = nil
@@ -313,10 +384,11 @@ actor Capture {
       {
         // CRÍTICO: la toma solo se da por abierta cuando llega un bloque nuevo; si no llega, se abre
         // desde cero y el anillo no llega a escribirse.
-        let fresh = feed.attach(sink, window: 0.35)
-        entrada.vaciar()
+        feed.attach(sink, window: 0)
+        let fresh = entrada.activar(ventana: 0.35)
         for _ in 0..<(fresh ? 60 : 140) where heartbeat.load(ordering: .acquiring) == 0 {
           try await Task.sleep(for: .milliseconds(5))
+          guard !stopped.load(ordering: .relaxed) else { throw CancellationError() }
         }
         live = heartbeat.load(ordering: .acquiring) > 0
         if live {
@@ -332,8 +404,14 @@ actor Capture {
         mark("conectado")
       }
       try Task.checkCancellation()
+      guard !stopped.load(ordering: .relaxed) else { throw CancellationError() }
     } catch {
       fondo?.end(session)
+      if let file = handle {
+        handle = nil
+        try? file.close()
+        if created, (try? Audio.size(url)) == 0 { try? FileManager.default.removeItem(at: url) }
+      }
       throw error
     }
   }
@@ -413,32 +491,43 @@ actor Capture {
     bluetooth = Devices.wireless(id)
     wireless.store(bluetooth, ordering: .relaxed)
     let meter = meter
-    let converter = converter
+    let resampler = resampler
     let feed = feed
     let epoch = feed.epoch
     connection += 1
     let n = connection
     let block: @Sendable (AVAudioPCMBuffer) -> Void = { [weak self] buffer in
       guard let self, !self.closed.load(ordering: .relaxed) else { return }
-      let x: [Float]
-      do { x = try converter.resampleBuffer(buffer) } catch {
+      let deliver: (UnsafeBufferPointer<Float>) throws -> Void = { samples in
+        guard !samples.isEmpty else { return }
+        guard try feed.push(samples, epoch: epoch) else { return }
+        self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
+        var rms: Float = 0
+        if let base = samples.baseAddress {
+          vDSP_rmsqv(base, 1, &rms, vDSP_Length(samples.count))
+        }
+        meter.push(rms)
+      }
+      do {
+        try resampler.convert(buffer, deliver)
+      } catch {
         guard let channel = buffer.floatChannelData?[0], buffer.frameLength > 0 else {
           report("convert", error)
           return
         }
+        let maxIdx = Int(buffer.frameLength) - 1
         let rate = buffer.format.sampleRate / 16000
-        x = (0..<Int(Double(buffer.frameLength) / rate)).map { channel[Int(Double($0) * rate)] }
+        let x = (0..<Int(Double(buffer.frameLength) / rate)).map {
+          channel[min(maxIdx, Int(Double($0) * rate))]
+        }
+        guard !x.isEmpty else { return }
+        do { try x.withUnsafeBufferPointer(deliver) } catch {
+          Task { await self.awaitFailure(error) }
+        }
       }
-      guard !x.isEmpty else { return }
-      do { guard try feed.push(x, epoch: epoch) else { return } } catch {
-        Task { await self.awaitFailure(error) }
-        return
-      }
-      self.heartbeat.store(ProcessInfo.processInfo.systemUptime, ordering: .releasing)
-      meter.push(vDSP.rootMeanSquare(x))
     }
     let source = try Entrada(
-      device: id, bloque: block,
+      device: id, espera: waiting, bloque: block,
       perdida: { [weak self] in self?.gaps.add(1, ordering: .relaxed) },
       cambio: { [weak self] in Task { await self?.reconfigured(n) } })
     try source.start()
@@ -494,7 +583,11 @@ actor Capture {
   // medio minuto en segundo plano: mientras tanto la toma ni se borra ni se transcribe. Si no se
   // consigue, `unsaved` lo deja dicho.
   private func seal() {
+    guard !sealed else { return }
+    sealed = true
     guard let handle else {
+      sink = nil
+      failure = nil
       unsettled.store(false, ordering: .releasing)
       return
     }
@@ -502,11 +595,15 @@ actor Capture {
     do {
       try sink?.append(Data())
       try handle.synchronize()
+      sink = nil
+      failure = nil
       unsettled.store(false, ordering: .releasing)
     } catch {
       report("flush", error)
       awaitFailure(error)
       if let sink {
+        self.sink = nil
+        failure = nil
         unsettled.store(true, ordering: .releasing)
         let tries = rescueTries
         Task.detached { [self] in
@@ -525,6 +622,7 @@ actor Capture {
         }
         return
       }
+      failure = nil
       unsettled.store(false, ordering: .releasing)
     }
     do { try handle.close() } catch { report("recording", error) }

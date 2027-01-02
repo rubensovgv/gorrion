@@ -286,17 +286,18 @@ struct Pipeline: Sendable {
     let seconds =
       id.provider == .groq
       ? max(60, (samples.count + 127999) / 128000) : id.provider?.client.seconds ?? 90
-    let pieces = Audio.chunks(samples, seconds: seconds, balanced: id.provider == .groq)
+    let ranges = Audio.chunkRanges(samples, seconds: seconds, balanced: id.provider == .groq)
     let limits = DictationLimit()
     var parts = [Int: Part]()
     try await withThrowingTaskGroup(of: (Int, Part).self) { group in
       let width = id.provider == .groq ? 3 : 1
-      for (i, piece) in pieces.enumerated() {
+      for (i, range) in ranges.enumerated() {
         if i >= width, let (n, p) = try await group.next() { parts[n] = p }
+        let slice = ranges.count == 1 && range == 0..<samples.count ? samples : Array(samples[range])
         group.addTask {
           try Task.checkCancellation()
-          if let cached = await cache?.get(piece.samples) { return (i, cached) }
-          let (audio, voice, review) = Voice.analyze(piece.samples, engine: id)
+          if let cached = await cache?.get(slice) { return (i, cached) }
+          let (audio, voice, review) = Voice.analyze(slice, engine: id)
           if audio.isEmpty { return (i, Part(text: "", id: id, review: false, discarded: review)) }
           var part = try await resolve(
             audio, voice: voice, id: id, options: settings, terms: terms, limits: limits)
@@ -306,7 +307,7 @@ struct Pipeline: Sendable {
       }
       for try await (n, p) in group { parts[n] = p }
     }
-    let ordered = pieces.indices.compactMap { parts[$0] }
+    let ordered = ranges.indices.compactMap { parts[$0] }
     let (text, used) = Words.correct(
       ordered.map(\.text).filter { !$0.isEmpty }.joined(separator: " "), terms,
       fillers: settings.removeFillers)

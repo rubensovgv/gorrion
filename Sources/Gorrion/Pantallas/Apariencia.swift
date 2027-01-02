@@ -31,6 +31,7 @@ struct PantallaApariencia: View {
                 }
                 .padding(.top, 10)
                 .environment(\.muestraParada, quieto || ventana == .inactive)
+                .environment(\.ritmoMuestra, 15)
 
                 Grupo(titulo: "Color").padding(.top, 26)
                 HStack(spacing: 8) {

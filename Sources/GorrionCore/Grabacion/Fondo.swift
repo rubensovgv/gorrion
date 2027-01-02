@@ -41,10 +41,17 @@ private struct Recent {
   let unseen: Bool
   let until = ContinuousClock.now + .seconds(10)
   let steady = ContinuousClock.now + .seconds(5)
+  let unseenUntil = ContinuousClock.now + .seconds(60)
+  func active(_ now: ContinuousClock.Instant = .now) -> Bool {
+    (unseen && now < unseenUntil) || now < until
+  }
+  func needsWatch(_ now: ContinuousClock.Instant = .now) -> Bool {
+    (unseen && now < unseenUntil) || (balance != nil && now < steady)
+  }
   func left(_ s: OutputState) -> Bool {
+    let now = ContinuousClock.now
     guard let v = s.volume, s.adjustable,
-      ContinuousClock.now < until
-        || (unseen && (s.rate != rate || s.inputRate != inputRate))
+      now < until || (unseen && now < unseenUntil && (s.rate != rate || s.inputRate != inputRate))
     else { return false }
     return abs(v - lowered) < 0.004 && original - lowered > 0.01
   }
@@ -92,6 +99,11 @@ final class Fondo: @unchecked Sendable {
   private var ignored = false
   private var busy = false
   private var watched = [UInt32]()
+  private var watchedPending = Set<String>()
+  private var observing = false
+  private var watchPending = false
+  private var settleVersion = 0
+  private var watchExpiry: DispatchWorkItem?
   private var recent = [String: Recent]()
   private var retries = 0
   private var retrying = false
@@ -128,6 +140,12 @@ final class Fondo: @unchecked Sendable {
     }
   }
 
+  deinit {
+    watchExpiry?.cancel()
+    let audio = self.audio
+    queue.async { audio.observe(nil) {} }
+  }
+
   func begin(_ token: UUID, _ option: BackgroundAudio, _ device: String?) async {
     if let stream = start(token, option, device) { for await _ in stream {} }
   }
@@ -144,6 +162,13 @@ final class Fondo: @unchecked Sendable {
       gate?.finish()
       gate = ready
       revision += 1
+      settleVersion += 1
+      watchPending = false
+      watchExpiry?.cancel()
+      watchExpiry = nil
+      observing = false
+      watched = []
+      watchedPending = []
       retries = 0
       retrying = false
       session = token
@@ -217,6 +242,11 @@ final class Fondo: @unchecked Sendable {
 
   private func finish() {
     revision += 1
+    settleVersion += 1
+    watchPending = false
+    observing = false
+    watched = []
+    watchedPending = []
     gate?.finish()
     gate = nil
     session = nil
@@ -224,19 +254,28 @@ final class Fondo: @unchecked Sendable {
     current = nil
     recover()
     watch()
-    settle([150, 250, 500, 1100, 2000, 3500])
+    startSettle([150, 250, 500, 1100, 2000, 3500])
     waiters.forEach { $0.finish() }
     waiters.removeAll()
   }
 
+  private func startSettle(_ delays: [Int]) {
+    settleVersion += 1
+    settle(delays, token: settleVersion)
+  }
+
   // CRÍTICO: si los auriculares ya venían de una llamada, el cambio de modo puede pasar sin aviso y
   // la música reaparece bajada. Se comprueba unos instantes después de terminar.
-  private func settle(_ delays: [Int]) {
-    guard !closed, !recent.isEmpty, let ms = delays.first else { return }
+  private func settle(_ delays: [Int], token: Int) {
+    guard !closed, !recent.isEmpty else { return }
+    guard let ms = delays.first else {
+      watch()
+      return
+    }
     later(ms) { f in
-      guard f.session == nil, !f.closed else { return }
+      guard f.session == nil, !f.closed, f.settleVersion == token else { return }
       f.raise()
-      f.settle(Array(delays.dropFirst()))
+      f.settle(Array(delays.dropFirst()), token: token)
     }
   }
 
@@ -244,17 +283,19 @@ final class Fondo: @unchecked Sendable {
   // bajo que el otro. Durante los cinco segundos siguientes a terminar se comprueba que el balance
   // sigue donde estaba al empezar; después manda lo que ponga quien escucha.
   private func raise() {
-    recent = recent.filter { $0.value.unseen || ContinuousClock.now < $0.value.until }
+    let now = ContinuousClock.now
+    recent = recent.filter { $0.value.active(now) }
     for (uid, r) in recent where saved[uid] == nil {
       guard let s = audio.read(uid, microphone: nil) else { continue }
-      guard r.left(s) else {
-        if let b = r.balance, ContinuousClock.now < r.steady { _ = audio.balance(b, on: s.id) }
-        continue
+      let switched = s.rate != r.rate || s.inputRate != r.inputRate
+      if r.left(s) {
+        if s.muted, r.lowered == 0 { _ = audio.mute(false, on: s.id) }
+        _ = audio.volume(r.original, on: s.id)
+        if let b = r.balance { _ = audio.balance(b, on: s.id) }
+      } else if let b = r.balance, now < r.steady {
+        _ = audio.balance(b, on: s.id)
       }
-      if s.muted, r.lowered == 0 { _ = audio.mute(false, on: s.id) }
-      _ = audio.volume(r.original, on: s.id)
-      if let b = r.balance { _ = audio.balance(b, on: s.id) }
-      if s.rate != r.rate || s.inputRate != r.inputRate { recent[uid] = nil }
+      if switched { recent[uid] = nil }
     }
   }
 
@@ -295,33 +336,79 @@ final class Fondo: @unchecked Sendable {
     }
   }
 
+  private func pendingKeys() -> Set<String> {
+    let now = ContinuousClock.now
+    return Set(saved.keys).union(recent.filter { $0.value.needsWatch(now) }.keys)
+  }
+
+  private func scheduleWatchExpiry() {
+    watchExpiry?.cancel()
+    watchExpiry = nil
+    guard session == nil, !closed, saved.isEmpty else { return }
+    let now = ContinuousClock.now
+    var next: ContinuousClock.Instant?
+    for r in recent.values where r.needsWatch(now) {
+      let limit = r.unseen ? r.unseenUntil : r.steady
+      if next == nil || limit < next! { next = limit }
+    }
+    guard let next else { return }
+    let d = now.duration(to: next).components
+    let ms = max(50, Int(d.seconds * 1000 + d.attoseconds / 1_000_000_000_000_000) + 50)
+    let item = DispatchWorkItem { [weak self] in
+      guard let self, self.session == nil, !self.closed else { return }
+      self.recent = self.recent.filter { $0.value.active() }
+      self.watch()
+    }
+    watchExpiry = item
+    queue.asyncAfter(deadline: .now() + .milliseconds(ms), execute: item)
+  }
+
   private func watch() {
-    let pending = Set(saved.keys).union(
-      recent.filter { $0.value.unseen || ($0.value.balance != nil && ContinuousClock.now < $0.value.steady) }
-        .keys)
+    let pending = pendingKeys()
     guard session == nil, !closed, !pending.isEmpty else {
-      audio.observe(nil) {}
+      watchExpiry?.cancel()
+      watchExpiry = nil
+      watchPending = false
+      if observing || !watched.isEmpty || !watchedPending.isEmpty {
+        observing = false
+        watched = []
+        watchedPending = []
+        audio.observe(nil) {}
+      }
       return
     }
     let present = pending.compactMap { audio.read($0, microphone: saved[$0]?.microphone) }
-    watched = present.map(\.id).sorted()
-    audio.observe(present) { [weak self] in
-      guard let self else { return }
-      self.queue.async {
-        // CRÍTICO: la frecuencia puede volver antes que el volumen; se espera a que se asiente.
-        self.later(150) { f in
-          guard f.session == nil, !f.closed else { return }
-          f.recover()
-          f.raise()
-          f.settle([500, 1500, 3000])
-          let ids = pending.compactMap { f.audio.read($0, microphone: nil)?.id }.sorted()
-          if f.saved.isEmpty || ids != f.watched { f.watch() }
+    let ids = present.map(\.id).sorted()
+    if !observing || ids != watched || pending != watchedPending {
+      watched = ids
+      watchedPending = pending
+      observing = true
+      audio.observe(present) { [weak self] in
+        guard let self else { return }
+        self.queue.async {
+          guard self.session == nil, !self.closed, !self.watchPending else { return }
+          self.watchPending = true
+          // CRÍTICO: la frecuencia puede volver antes que el volumen; se espera a que se asiente.
+          self.later(150) { f in
+            f.watchPending = false
+            guard f.session == nil, !f.closed else { return }
+            f.recover()
+            f.raise()
+            f.startSettle([500, 1500, 3000])
+            f.watch()
+          }
         }
       }
     }
+    scheduleWatchExpiry()
   }
 
   private func listen(_ s: OutputState) {
+    observing = false
+    watched = []
+    watchedPending = []
+    watchExpiry?.cancel()
+    watchExpiry = nil
     audio.observe([s]) { [weak self] in
       guard let self else { return }
       self.queue.async { self.changed() }

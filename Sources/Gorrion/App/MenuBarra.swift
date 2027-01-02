@@ -6,6 +6,7 @@ final class MenuBarra: NSObject, NSMenuDelegate {
     private let modelo: any GorrionModel
     private let abrir: (Pagina?) -> Void
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private var ultimoIcono: (Bool, Acento)?
 
     init(modelo: any GorrionModel, abrir: @escaping (Pagina?) -> Void) {
         self.modelo = modelo
@@ -27,13 +28,16 @@ final class MenuBarra: NSObject, NSMenuDelegate {
 
     private func pintar() {
         let grabando = if case .recording = modelo.phase { true } else { false }
-        let base = Recursos.imagen("tinta"), acento = Acento.actual.nsColor
-        let alto: CGFloat = 18, ancho = max(1, base.size.width / max(base.size.height, 1) * alto)
-        let img = NSImage(size: NSSize(width: ancho, height: alto), flipped: false) { r in
-            base.draw(in: r)
-            if grabando { acento.set(); r.fill(using: .sourceAtop) }
-            return true
-        }
+        let acento = Acento.actual
+        if let ultimoIcono, ultimoIcono.0 == grabando, ultimoIcono.1 == acento { return }
+        ultimoIcono = (grabando, acento)
+        let base = Recursos.iconoBarra()
+        let img = NSImage(size: base.size)
+        img.lockFocus()
+        let r = NSRect(origin: .zero, size: base.size)
+        base.draw(in: r)
+        if grabando { acento.nsColor.set(); r.fill(using: .sourceAtop) }
+        img.unlockFocus()
         img.isTemplate = !grabando
         img.accessibilityDescription = grabando ? t("Gorrión grabando", "Gorrión recording") : "Gorrión"
         item.button?.image = img

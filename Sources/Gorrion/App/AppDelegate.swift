@@ -10,6 +10,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var hud: ControlHUD?
     private var menu: MenuBarra?
     private var ventana: NSWindow?
+    private var vueloMostrado = false
+    private var idiomaMenu: InterfaceLanguage?
     private let nav = Navegacion()
 
     init(args: [String]) { self.args = args }
@@ -39,8 +41,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
         ponerMenuPrincipal()
         hud = ControlHUD(modelo: modelo) { [weak self] id in self?.nav.entradaAbierta = id; self?.abrir(.historial) }
         menu = MenuBarra(modelo: modelo) { [weak self] p in self?.abrir(p) }
-        vivo?.start()
         let inicioDeSesion = NSAppleEventManager.shared().currentAppleEvent?.paramDescriptor(forKeyword: keyAEPropData)?.enumCodeValue == keyAELaunchedAsLogInItem
+        vivo?.start(preload: !inicioDeSesion)
         if inicioDeSesion { NSApp.setActivationPolicy(.accessory) } else { abrir(nil, activando: false) }
     }
 
@@ -69,7 +71,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
             v.center()
             v.setFrameAutosaveName("Aparato")
             ventana = v
-            if modelo.settings.welcomed, !args.contains("--bienvenida") { nav.vuelo = Date.now.addingTimeInterval(0.25) } else { nav.saludo = Saludo() }
+            if modelo.settings.welcomed, !args.contains("--bienvenida") {
+                if !vueloMostrado {
+                    vueloMostrado = true
+                    nav.vuelo = Date.now.addingTimeInterval(0.25)
+                }
+            } else {
+                nav.saludo = Saludo()
+            }
         }
         NSApp.setActivationPolicy(.regular)
         if activando { NSApp.activate() }
@@ -86,9 +95,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     // CRÍTICO: al cerrar hay que devolver el foco; si Gorrión sigue activa sin ventana, el dictado no se pega en la app que se ve delante.
     func windowWillClose(_ n: Notification) {
         if let id = modelo.playingEntry { modelo.togglePlayback(id) }
+        if modelo.testingMicrophone { modelo.toggleMicrophoneTest() }
+        nav.sintonia.para()
+        nav.vuelo = nil
         if nav.saludo != nil, nav.saludo?.salida == nil { nav.saludo = Saludo() }
         if NSApp.isActive { NSApp.hide(nil) }
         NSApp.setActivationPolicy(.accessory)
+        // ARQUITECTURA: al cerrar la ventana se libera el NSHostingView, su IOSurface y las
+        // imágenes de la interfaz para volver al mínimo de memoria en barra de menús.
+        Task { @MainActor [weak self] in
+            guard let self, let v = self.ventana, !v.isVisible else { return }
+            v.delegate = nil
+            v.contentView = nil
+            self.ventana = nil
+            Recursos.limpiarVentana()
+            DockDeMuestra.limpiar()
+        }
     }
     func windowDidBecomeKey(_ n: Notification) { empezarSaludo() }
     func windowDidDeminiaturize(_ n: Notification) { empezarSaludo() }
@@ -100,9 +122,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
     @objc private func abrirAjustes() { abrir(.ajustes) }
 
     private func ponerMenuPrincipal() {
-        withObservationTracking { _ = modelo.settings.interfaceLanguage } onChange: { [weak self] in
+        let idioma = withObservationTracking { modelo.settings.interfaceLanguage } onChange: { [weak self] in
             Task { @MainActor in self?.ponerMenuPrincipal() }
         }
+        guard idioma != idiomaMenu else { return }
+        idiomaMenu = idioma
         NSApp.mainMenu = menuPrincipal()
     }
 

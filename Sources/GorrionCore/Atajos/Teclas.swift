@@ -2,12 +2,17 @@ import AppKit
 import Carbon
 
 @MainActor final class Hotkeys {
-  var handler: EventHandlerRef?
-  var refs = [ShortcutAction: EventHotKeyRef]()
-  var monitors = [Any]()
+  nonisolated(unsafe) var handler: EventHandlerRef?
+  nonisolated(unsafe) var refs = [ShortcutAction: EventHotKeyRef]()
+  nonisolated(unsafe) var monitors = [Any]()
   var fire: ((ShortcutAction, Bool, TimeInterval) -> Void)?
   var modifier: UInt16?
   var held = false
+  deinit {
+    for ref in refs.values { UnregisterEventHotKey(ref) }
+    if let handler { RemoveEventHandler(handler) }
+    for m in monitors { NSEvent.removeMonitor(m) }
+  }
   func stop() {
     for ref in refs.values { UnregisterEventHotKey(ref) }
     refs.removeAll()

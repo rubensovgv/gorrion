@@ -18,8 +18,8 @@ pub fn letras(ui: &Ui, texto: &str, letra: FontId, color: Color32) -> Arc<Galley
 }
 
 pub fn parrafo(ui: &Ui, texto: &str, letra: FontId, color: Color32, ancho: f32, renglones: usize, aire: f32) -> Arc<Galley> {
-    let alto = ui.painter().layout_no_wrap("X".into(), letra.clone(), color).size().y;
-    let formato = TextFormat { font_id: letra, color, line_height: (aire > 0.0).then_some(alto + aire), ..Default::default() };
+    let line_height = (aire > 0.0).then(|| ui.painter().layout_no_wrap("X".into(), letra.clone(), color).size().y + aire);
+    let formato = TextFormat { font_id: letra, color, line_height, ..Default::default() };
     let mut j = LayoutJob::single_section(texto.to_string(), formato);
     j.wrap = TextWrapping { max_width: ancho, max_rows: renglones, break_anywhere: renglones == 1, overflow_character: Some('…') };
     ui.painter().layout_job(j)

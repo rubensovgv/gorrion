@@ -260,14 +260,19 @@ impl Altavoz for Audio {
         .map_err(roto)?;
         let toque = c.set_get_eventhandle().map_err(roto)?;
         let escribe = c.get_audiorenderclient().map_err(roto)?;
-        let bytes: Vec<u8> = x.iter().flat_map(|v| (v * volumen).to_le_bytes()).collect();
+        let mut buf: Vec<u8> = Vec::new();
         let mut enviado = 0;
         let mut empezado = false;
         loop {
             let libre = c.get_available_space_in_frames().map_err(roto)? as usize;
             let n = libre.min(x.len() - enviado);
             if n > 0 {
-                escribe.write_to_device(&bytes[enviado * 4..(enviado + n) * 4], None).map_err(roto)?;
+                buf.clear();
+                buf.reserve(n * 4);
+                for &v in &x[enviado..enviado + n] {
+                    buf.extend_from_slice(&(v * volumen).to_le_bytes());
+                }
+                escribe.write_to_device(&buf, None).map_err(roto)?;
                 enviado += n;
             }
             if !empezado {

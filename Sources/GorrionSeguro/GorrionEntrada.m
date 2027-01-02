@@ -32,6 +32,8 @@ struct GorrionNucleo {
   _Atomic uint64_t cortes;
   _Atomic bool escucha;
   _Atomic bool sonando;
+  _Atomic bool espera;
+  _Atomic bool cerrado;
 };
 
 static uint64_t GorrionPotencia(uint64_t minimo) {
@@ -45,6 +47,7 @@ static OSStatus GorrionCiclo(AudioObjectID dispositivo, const AudioTimeStamp *ah
                              AudioBufferList *salida, const AudioTimeStamp *momentoSalida,
                              void *contexto) {
   GorrionNucleo *n = contexto;
+  if (atomic_load_explicit(&n->cerrado, memory_order_relaxed)) return noErr;
   if (!entrada || entrada->mNumberBuffers != n->flujos) {
     atomic_fetch_add_explicit(&n->raros, 1, memory_order_relaxed);
     return noErr;
@@ -71,7 +74,8 @@ static OSStatus GorrionCiclo(AudioObjectID dispositivo, const AudioTimeStamp *ah
   uint64_t w = atomic_load_explicit(&n->escrito, memory_order_relaxed);
   uint64_t r = atomic_load_explicit(&n->leido, memory_order_acquire);
   uint64_t capacidad = n->mascara + 1;
-  if (marcos > capacidad - (w - r)) {
+  bool espera = atomic_load_explicit(&n->espera, memory_order_acquire);
+  if (!espera && marcos > capacidad - (w - r)) {
     atomic_fetch_add_explicit(&n->perdidos, marcos, memory_order_relaxed);
   } else {
     if (n->flujos == 1) {
@@ -111,7 +115,7 @@ static OSStatus GorrionCiclo(AudioObjectID dispositivo, const AudioTimeStamp *ah
       atomic_store_explicit(&n->ecoEscrito, ew + marcos, memory_order_release);
     }
   }
-  if (w - r >= atomic_load_explicit(&n->umbral, memory_order_relaxed)) {
+  if (!espera && w - r >= atomic_load_explicit(&n->umbral, memory_order_relaxed)) {
     dispatch_source_merge_data(n->aviso, 1);
   }
   return noErr;
@@ -167,6 +171,8 @@ static double GorrionSegundos(uint64_t reloj) {
   dispatch_source_t _aviso;
   os_unfair_lock _cerrojo;
   _Atomic bool _retenido;
+  BOOL _arrancando;
+  BOOL _parado;
 }
 
 - (nullable instancetype)initWithDispositivo:(AudioDeviceID)dispositivo
@@ -218,7 +224,7 @@ static double GorrionSegundos(uint64_t reloj) {
   return self;
 }
 
-- (void)apagarSalidas {
+- (void)apagarSalidas:(AudioDeviceIOProcID)proc {
   AudioObjectPropertyAddress flujos = {kAudioDevicePropertyStreams, kAudioObjectPropertyScopeOutput,
                                        kAudioObjectPropertyElementMain};
   UInt32 bytes = 0;
@@ -229,7 +235,7 @@ static double GorrionSegundos(uint64_t reloj) {
                           cuenta * sizeof(UInt32));
   AudioHardwareIOProcStreamUsage *uso = calloc(1, total);
   if (!uso) return;
-  uso->mIOProc = (void *)_proc;
+  uso->mIOProc = (void *)proc;
   uso->mNumberStreams = cuenta;
   AudioObjectPropertyAddress a = {kAudioDevicePropertyIOProcStreamUsage,
                                   kAudioObjectPropertyScopeOutput, kAudioObjectPropertyElementMain};
@@ -239,29 +245,53 @@ static double GorrionSegundos(uint64_t reloj) {
 
 - (BOOL)arrancar:(NSError **)error {
   os_unfair_lock_lock(&_cerrojo);
-  if (_proc) {
+  if (_proc || _arrancando) {
     os_unfair_lock_unlock(&_cerrojo);
     return YES;
   }
+  _arrancando = YES;
+  _parado = NO;
+  atomic_store_explicit(&_nucleo->cerrado, false, memory_order_release);
+  os_unfair_lock_unlock(&_cerrojo);
   AudioDeviceIOProcID proc = NULL;
   OSStatus estado = AudioDeviceCreateIOProcID(_dispositivo, GorrionCiclo, _nucleo, &proc);
   if (estado != noErr || !proc) {
+    os_unfair_lock_lock(&_cerrojo);
+    _arrancando = NO;
     os_unfair_lock_unlock(&_cerrojo);
     if (error) *error = GorrionFallo(estado, @"crear");
     return NO;
   }
-  _proc = proc;
-  [self apagarSalidas];
+  [self apagarSalidas:proc];
   estado = AudioDeviceStart(_dispositivo, proc);
   if (estado != noErr) {
-    _proc = NULL;
     [self retirar:proc];
+    os_unfair_lock_lock(&_cerrojo);
+    _arrancando = NO;
     os_unfair_lock_unlock(&_cerrojo);
     if (error) *error = GorrionFallo(estado, @"arrancar");
     return NO;
   }
+  os_unfair_lock_lock(&_cerrojo);
+  _arrancando = NO;
+  BOOL cancelar = _parado;
+  if (!cancelar) _proc = proc;
   os_unfair_lock_unlock(&_cerrojo);
+  if (cancelar) {
+    [self retirar:proc];
+    if (error) *error = GorrionFallo(kAudioHardwareNotRunningError, @"parado");
+    return NO;
+  }
   return YES;
+}
+
+static os_log_t GorrionRegistro(void) {
+  static os_log_t registro;
+  static dispatch_once_t una;
+  dispatch_once(&una, ^{
+    registro = os_log_create("com.sovgv.gorrion", "motor");
+  });
+  return registro;
 }
 
 // CRÍTICO: si el IOProc no se puede retirar y no consta que el dispositivo haya desaparecido, su
@@ -279,13 +309,15 @@ static double GorrionSegundos(uint64_t reloj) {
   BOOL ausente = consulta == kAudioHardwareBadObjectError ||
                  consulta == kAudioHardwareBadDeviceError || (consulta == noErr && vivo == 0);
   if (!ausente) atomic_store(&_retenido, true);
-  os_log_error(os_log_create("com.sovgv.gorrion", "motor"),
+  os_log_error(GorrionRegistro(),
                "entrada sin retirar: parada %d, destruccion %d, consulta %d, retenida %d", parada,
                estado, consulta, !ausente);
 }
 
 - (void)parar {
+  atomic_store_explicit(&_nucleo->cerrado, true, memory_order_release);
   os_unfair_lock_lock(&_cerrojo);
+  _parado = YES;
   AudioDeviceIOProcID proc = _proc;
   _proc = NULL;
   os_unfair_lock_unlock(&_cerrojo);
@@ -327,6 +359,29 @@ static double GorrionSegundos(uint64_t reloj) {
   atomic_store(&_nucleo->escucha, false);
 }
 
+- (BOOL)enEspera {
+  return atomic_load_explicit(&_nucleo->espera, memory_order_acquire);
+}
+
+- (void)setEnEspera:(BOOL)enEspera {
+  atomic_store_explicit(&_nucleo->espera, enEspera, memory_order_release);
+}
+
+// ARQUITECTURA: al pasar de espera a toma se retrocede el puntero de lectura la ventana previa y se
+// exige superar esa ventana más el umbral inicial; así el pre-roll solo llega a disco delante del
+// primer ciclo nuevo y en espera no se despierta nunca la cola de Swift.
+- (void)activarConVentana:(NSUInteger)ventana umbral:(NSUInteger)umbral {
+  GorrionNucleo *n = _nucleo;
+  uint64_t mitad = (n->mascara + 1) / 2;
+  uint64_t mantener = ventana < mitad ? ventana : mitad;
+  uint64_t w = atomic_load_explicit(&n->escrito, memory_order_acquire);
+  uint64_t r = w > mantener ? w - mantener : 0;
+  uint64_t previo = w - r;
+  atomic_store_explicit(&n->leido, r, memory_order_release);
+  atomic_store_explicit(&n->umbral, previo + (umbral > 0 ? umbral : 1), memory_order_release);
+  atomic_store_explicit(&n->espera, false, memory_order_release);
+}
+
 - (NSUInteger)umbral {
   return atomic_load(&_nucleo->umbral);
 }
@@ -364,11 +419,11 @@ static double GorrionSegundos(uint64_t reloj) {
   if (!n) return;
   [self parar];
   dispatch_source_t aviso = _aviso;
+  dispatch_source_cancel(aviso);
   if (atomic_load(&_retenido)) {
     (void)(__bridge_retained void *)aviso;
     return;
   }
-  dispatch_source_cancel(aviso);
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC),
                  dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
                    (void)aviso;
@@ -376,5 +431,74 @@ static double GorrionSegundos(uint64_t reloj) {
                    free(n->eco);
                    free(n);
                  });
+}
+@end
+
+@interface GorrionBandera : NSObject {
+@public
+  _Atomic bool activa;
+}
+@end
+
+@implementation GorrionBandera
+@end
+
+// CRÍTICO: Swift puede materializar bloques @convention(block) distintos al capturarlos, haciendo
+// que AudioObjectRemovePropertyListenerBlock nunca encuentre ni retire el oyente. Aquí se conserva
+// la copia exacta del bloque en Objective-C para garantizar su baja.
+@implementation GorrionOyente {
+  AudioObjectID _objeto;
+  AudioObjectPropertyAddress _direccion;
+  dispatch_queue_t _cola;
+  AudioObjectPropertyListenerBlock _bloque;
+  GorrionBandera *_bandera;
+  os_unfair_lock _cerrojo;
+}
+
+- (nullable instancetype)initWithObjeto:(AudioObjectID)objeto
+                               selector:(AudioObjectPropertySelector)selector
+                                 ambito:(AudioObjectPropertyScope)ambito
+                                   cola:(dispatch_queue_t)cola
+                                 accion:(dispatch_block_t)accion {
+  self = [super init];
+  if (!self) return nil;
+  _cerrojo = OS_UNFAIR_LOCK_INIT;
+  _objeto = objeto;
+  _direccion = (AudioObjectPropertyAddress){selector, ambito, kAudioObjectPropertyElementMain};
+  _cola = cola;
+  GorrionBandera *bandera = [GorrionBandera new];
+  atomic_init(&bandera->activa, true);
+  dispatch_block_t copia = [accion copy];
+  AudioObjectPropertyListenerBlock bloque =
+      [^(UInt32 numero, const AudioObjectPropertyAddress *direcciones) {
+        (void)numero;
+        (void)direcciones;
+        if (atomic_load_explicit(&bandera->activa, memory_order_acquire)) copia();
+      } copy];
+  AudioObjectPropertyAddress direccion = _direccion;
+  if (AudioObjectAddPropertyListenerBlock(objeto, &direccion, cola, bloque) != noErr) return nil;
+  _bloque = bloque;
+  _bandera = bandera;
+  return self;
+}
+
+- (void)quitar {
+  os_unfair_lock_lock(&_cerrojo);
+  AudioObjectPropertyListenerBlock bloque = _bloque;
+  GorrionBandera *bandera = _bandera;
+  dispatch_queue_t cola = _cola;
+  _bloque = nil;
+  _bandera = nil;
+  _cola = nil;
+  os_unfair_lock_unlock(&_cerrojo);
+  if (bandera) atomic_store_explicit(&bandera->activa, false, memory_order_release);
+  if (bloque && cola) {
+    AudioObjectPropertyAddress direccion = _direccion;
+    AudioObjectRemovePropertyListenerBlock(_objeto, &direccion, cola, bloque);
+  }
+}
+
+- (void)dealloc {
+  [self quitar];
 }
 @end

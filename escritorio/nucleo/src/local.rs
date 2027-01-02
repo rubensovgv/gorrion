@@ -6,6 +6,7 @@ use crate::{
 };
 use gorrion_motor::{Parakeet, Whisper};
 use std::{
+    borrow::Cow,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, OnceLock,
@@ -13,6 +14,24 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+pub(crate) fn soltar_memoria() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    unsafe {
+        libc::malloc_trim(0);
+    }
+    #[cfg(windows)]
+    unsafe {
+        use windows::Win32::System::{
+            Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact},
+            Threading::{GetCurrentProcess, SetProcessWorkingSetSize},
+        };
+        if let Ok(h) = GetProcessHeap() {
+            let _ = HeapCompact(h, HEAP_FLAGS(0));
+        }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
 
 pub struct Recursos {
     pub motor: PathBuf,
@@ -56,7 +75,6 @@ enum Cargado {
 #[derive(Default)]
 struct Dentro {
     modelo: Option<(PathBuf, Cargado)>,
-    usado: Option<Instant>,
 }
 
 #[derive(Clone, Default)]
@@ -72,9 +90,15 @@ impl Local {
 
     pub fn vaciar(&self) {
         self.soltar.store(true, Ordering::Relaxed);
-        if let Ok(mut d) = self.dentro.try_lock() {
-            d.modelo = None;
+        let solto = if let Ok(mut d) = self.dentro.try_lock() {
+            let habia = d.modelo.take().is_some();
             self.soltar.store(false, Ordering::Relaxed);
+            habia
+        } else {
+            false
+        };
+        if solto {
+            soltar_memoria();
         }
     }
 
@@ -88,7 +112,9 @@ impl Local {
         if d.modelo.as_ref().is_some_and(|(r, _)| r == ruta) {
             return Ok(());
         }
-        d.modelo = None;
+        if d.modelo.take().is_some() {
+            soltar_memoria();
+        }
         gorrion_motor::iniciar(&recursos().motor);
         let modelo = if id == EngineID::ParakeetV3 {
             Parakeet::abrir(ruta).map(Cargado::Parakeet)
@@ -107,15 +133,15 @@ impl Local {
         let mut d = self.dentro.lock().unwrap_or_else(|e| e.into_inner());
         corte.comprobar()?;
         Self::abrir(&mut d, id, ruta)?;
-        d.usado = Some(Instant::now());
         let limite = Instant::now() + Duration::from_secs_f64(plazo(x.len()));
         let parar = || corte.cortado() || Instant::now() > limite;
         let texto = match &mut d.modelo.as_mut().ok_or_else(Fallo::general)?.1 {
             Cargado::Parakeet(p) => parakeet(p, x, &parar),
-            Cargado::Whisper(w) => whisper(w, x, language, prompt, &parar, false, true),
+            Cargado::Whisper(w) => whisper(w, x, language, prompt, &parar, false, true, None),
         };
-        if self.soltar.swap(false, Ordering::Relaxed) {
-            d.modelo = None;
+        if self.soltar.swap(false, Ordering::Relaxed) && d.modelo.take().is_some() {
+            drop(d);
+            soltar_memoria();
         }
         corte.comprobar()?;
         texto
@@ -134,8 +160,11 @@ fn parakeet(p: &mut Parakeet, x: &[f32], parar: &(dyn Fn() -> bool + Sync)) -> R
     let fallo = || Fallo::di(t("El modelo no terminó", "The model did not finish"));
     let corto = x.len() < 48000;
     let pico = x.iter().fold(0f32, |m, v| m.max(v.abs()));
-    let entrada: Vec<f32> =
-        if corto && pico > 0.0 { x.iter().map(|v| v * 0.6 / pico).collect() } else { x.to_vec() };
+    let entrada: Cow<'_, [f32]> = if corto && pico > 0.0 {
+        Cow::Owned(x.iter().map(|v| v * 0.6 / pico).collect())
+    } else {
+        Cow::Borrowed(x)
+    };
     let texto = p.escuchar(&entrada, hilos(), parar).ok_or_else(fallo)?;
     let palabras = |s: &str| voz::limpiar(s, false).split_whitespace().count();
     let bastan = if corto { 1 } else { 2 };
@@ -181,14 +210,22 @@ fn pausa(x: &[f32]) -> usize {
         .map_or(x.len() / 2, |i| (i + 800).min(x.len()))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn whisper(
     w: &mut Whisper, x: &[f32], language: Option<&str>, prompt: &str, parar: &(dyn Fn() -> bool + Sync),
-    full: bool, check_end: bool,
+    full: bool, check_end: bool, previas: Option<&[f32]>,
 ) -> Res<String> {
     let tramos = w
         .escuchar(x, language.unwrap_or("auto"), prompt, if full { 0.4 } else { 0.0 }, hilos(), parar)
         .ok_or_else(|| Fallo::di(t("Whisper no terminó", "Whisper did not finish")))?;
-    let frames = voz::probabilidades(x);
+    let propias;
+    let frames = match previas {
+        Some(f) => f,
+        None => {
+            propias = voz::probabilidades(x);
+            &propias
+        }
+    };
     let (mut uncertain, mut verify) = (false, false);
     let mut text = String::new();
     let ultimo = tramos.len().saturating_sub(1);
@@ -212,9 +249,10 @@ fn whisper(
         text += &s.texto;
     }
     if verify && check_end && x.len() > 16 * 16000 {
-        let mut tail = x[x.len() - 12 * 16000..].to_vec();
+        let mut tail = Vec::with_capacity(12 * 16000 + 8000);
+        tail.extend_from_slice(&x[x.len() - 12 * 16000..]);
         tail.resize(tail.len() + 8000, 0.0);
-        let other = match whisper(w, &tail, language, "", parar, false, false) {
+        let other = match whisper(w, &tail, language, "", parar, false, false, None) {
             Ok(s) | Err(Fallo::Dudoso(s)) => s,
             _ => String::new(),
         };
@@ -226,7 +264,7 @@ fn whisper(
         return Err(Fallo::Dudoso(text));
     }
     if !full && voz::en_bucle(&text, x.len() as f64 / 16000.0) {
-        return whisper(w, x, language, prompt, parar, true, check_end);
+        return whisper(w, x, language, prompt, parar, true, check_end, Some(frames));
     }
     Ok(text)
 }

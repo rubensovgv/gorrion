@@ -1,6 +1,6 @@
 use crate::{contrato::EngineID, idioma::t};
 use std::sync::{
-    Arc,
+    Arc, Condvar, Mutex, Weak,
     atomic::{AtomicBool, Ordering},
 };
 
@@ -71,25 +71,52 @@ pub fn informe(operacion: &str, detalle: &dyn std::fmt::Display) {
     }
 }
 
+#[derive(Default)]
+struct Senal {
+    roto: AtomicBool,
+    aviso: Condvar,
+    hijos: Mutex<Vec<Weak<Senal>>>,
+}
+
+impl Senal {
+    fn avisar(&self) {
+        let vivos: Vec<Arc<Senal>> = {
+            let mut h = self.hijos.lock().unwrap_or_else(|e| e.into_inner());
+            self.roto.store(true, Ordering::Release);
+            h.retain(|w| w.strong_count() > 0);
+            h.iter().filter_map(Weak::upgrade).collect()
+        };
+        self.aviso.notify_all();
+        for hijo in vivos {
+            hijo.avisar();
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub struct Corte {
-    propio: Arc<AtomicBool>,
-    padres: Vec<Arc<AtomicBool>>,
+    propio: Arc<Senal>,
 }
 
 impl Corte {
     pub fn cortar(&self) {
-        self.propio.store(true, Ordering::Relaxed);
+        self.propio.avisar();
     }
 
     pub fn cortado(&self) -> bool {
-        self.propio.load(Ordering::Relaxed) || self.padres.iter().any(|p| p.load(Ordering::Relaxed))
+        self.propio.roto.load(Ordering::Acquire)
     }
 
     pub fn hijo(&self) -> Self {
-        let mut padres = self.padres.clone();
-        padres.push(self.propio.clone());
-        Self { propio: Arc::default(), padres }
+        let propio = Arc::new(Senal::default());
+        let mut h = self.propio.hijos.lock().unwrap_or_else(|e| e.into_inner());
+        if self.propio.roto.load(Ordering::Acquire) {
+            propio.roto.store(true, Ordering::Release);
+        } else {
+            h.retain(|w| w.strong_count() > 0);
+            h.push(Arc::downgrade(&propio));
+        }
+        Self { propio }
     }
 
     pub fn comprobar(&self) -> Res<()> {
@@ -98,13 +125,16 @@ impl Corte {
 
     pub fn esperar(&self, segundos: f64) -> Res<()> {
         let fin = std::time::Instant::now() + std::time::Duration::from_secs_f64(segundos.max(0.0));
+        let mut g = self.propio.hijos.lock().unwrap_or_else(|e| e.into_inner());
         loop {
-            self.comprobar()?;
+            if self.propio.roto.load(Ordering::Acquire) {
+                return Err(Fallo::Cortado);
+            }
             let queda = fin.saturating_duration_since(std::time::Instant::now());
             if queda.is_zero() {
                 return Ok(());
             }
-            std::thread::sleep(queda.min(std::time::Duration::from_millis(50)));
+            g = self.propio.aviso.wait_timeout(g, queda).unwrap_or_else(|e| e.into_inner()).0;
         }
     }
 }

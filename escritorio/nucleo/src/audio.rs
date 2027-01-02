@@ -26,11 +26,32 @@ pub fn bytes(x: &[f32]) -> Vec<u8> {
 }
 
 pub fn leer(archivo: &Path) -> Res<Vec<f32>> {
-    let datos = std::fs::read(archivo)?;
     if archivo.extension().is_some_and(|e| e == "wav") {
+        let datos = std::fs::read(archivo)?;
         return wav(&datos).ok_or_else(Fallo::general);
     }
-    Ok(muestras(&datos))
+    let mut f = std::fs::File::open(archivo)?;
+    let largo = f.metadata().map(|m| m.len() as usize).unwrap_or(0);
+    let mut salida = Vec::with_capacity(largo / 4);
+    let mut buf = [0u8; 65536];
+    let mut sobra = 0usize;
+    loop {
+        let n = std::io::Read::read(&mut f, &mut buf[sobra..])?;
+        if n == 0 {
+            break;
+        }
+        let total = sobra + n;
+        let usado = total & !3;
+        for b in buf[..usado].chunks_exact(4) {
+            let v = f32::from_le_bytes([b[0], b[1], b[2], b[3]]);
+            salida.push(if v.is_finite() { v } else { 0.0 });
+        }
+        sobra = total - usado;
+        if sobra > 0 {
+            buf.copy_within(usado..total, 0);
+        }
+    }
+    Ok(salida)
 }
 
 pub fn wav(datos: &[u8]) -> Option<Vec<f32>> {
@@ -107,19 +128,20 @@ pub fn flac(x: &[f32]) -> Res<Vec<u8>> {
     Ok(salida.as_slice().to_vec())
 }
 
-pub fn trozos(x: &[f32], seconds: usize, balanced: bool) -> Vec<Vec<f32>> {
+pub fn rangos(x: &[f32], seconds: usize, balanced: bool) -> Vec<std::ops::Range<usize>> {
     let energies: Vec<f32> = x.chunks(320).map(|c| c.iter().map(|v| v * v).sum::<f32>() / 320.0).collect();
     let mut nonzero: Vec<f32> = energies.iter().copied().filter(|v| *v > 0.0).collect();
     if nonzero.is_empty() {
         return Vec::new();
     }
-    nonzero.sort_by(f32::total_cmp);
-    let gate = (nonzero[nonzero.len() / 10] * 2.0).min(0.000002).max(0.00000001);
+    let idx = nonzero.len() / 10;
+    let nth = *nonzero.select_nth_unstable_by(idx, f32::total_cmp).1;
+    let gate = (nth * 2.0).min(0.000002).max(0.00000001);
     if !energies.iter().any(|v| *v > gate) {
         return Vec::new();
     }
     let end = energies.len();
-    let mut result: Vec<Vec<f32>> = Vec::new();
+    let mut result = Vec::new();
     let mut i = 0;
     while i < end {
         let base = if balanced { result.len() * seconds * 50 } else { i };
@@ -130,8 +152,12 @@ pub fn trozos(x: &[f32], seconds: usize, balanced: bool) -> Vec<Vec<f32>> {
                 .unwrap_or(j);
         }
         let j = j.max(i + 1);
-        result.push(x[i * 320..(j * 320).min(x.len())].to_vec());
+        result.push(i * 320..(j * 320).min(x.len()));
         i = j;
     }
     result
+}
+
+pub fn trozos(x: &[f32], seconds: usize, balanced: bool) -> Vec<Vec<f32>> {
+    rangos(x, seconds, balanced).into_iter().map(|r| x[r].to_vec()).collect()
 }

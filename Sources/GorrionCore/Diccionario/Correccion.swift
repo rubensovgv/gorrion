@@ -1,7 +1,9 @@
 import AppKit
 import Foundation
+import Synchronization
 
 enum Words {
+  private static let spellCache = Mutex<[String: Bool]>([:])
   private static let spanish = Locale(identifier: "es")
   private static let fillerRegex = try! NSRegularExpression(
     pattern: #"(?i)(?<![\w-])[¿¡]?(?:eh+|em+m+|mmm+|uh+|uh?m+|er+)\b(?!-)[,?!\. ]*"#)
@@ -164,14 +166,23 @@ enum Words {
     func known(_ s: String) -> Bool {
       let word = s.lowercased()
       if let cached = lexicon[word] { return cached }
-      let value =
-        common.contains(key(word))
-        || ["es", "en"].contains { language in
-          NSSpellChecker.shared.checkSpelling(
-            of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0,
-            wordCount: nil
-          ).location == NSNotFound
+      let value: Bool
+      if common.contains(key(word)) {
+        value = true
+      } else {
+        value = spellCache.withLock { cache in
+          if let hit = cache[word] { return hit }
+          let ok = ["es", "en"].contains { language in
+            NSSpellChecker.shared.checkSpelling(
+              of: word, startingAt: 0, language: language, wrap: false, inSpellDocumentWithTag: 0,
+              wordCount: nil
+            ).location == NSNotFound
+          }
+          if cache.count >= 4096 { cache.removeAll(keepingCapacity: true) }
+          cache[word] = ok
+          return ok
         }
+      }
       lexicon[word] = value
       return value
     }

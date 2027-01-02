@@ -1,6 +1,6 @@
 use crate::{
     interfaz::{
-        aparato::{Vista, animar, desplazar, vacio},
+        aparato::{Vista, desplazar, vacio},
         dibujo::{Icono, barra},
         formato,
         piezas::*,
@@ -250,9 +250,6 @@ fn reproductor(ui: &mut Ui, m: &dyn Modelo, e: &Estado, v: &Vista, h: &HistoryEn
     let x = onda(ui, m, v, h.id);
     let n = (z.width() / 5.0) as usize;
     let corte = if sonando { e.playback as f32 * z.width() } else { 0.0 };
-    if sonando {
-        animar(ui, 20.0);
-    }
     for i in 0..n {
         let nivel = if x.is_empty() { 0.0 } else { x[(i * x.len() / n).min(x.len() - 1)] };
         let alto = (nivel * z.height()).max(2.5);

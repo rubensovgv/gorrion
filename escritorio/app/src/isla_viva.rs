@@ -5,7 +5,7 @@ use crate::{
         tema,
     },
     orden::Modelo,
-    plataforma::{self, Pantalla, Toque},
+    plataforma::{self, Pantalla, Toque, entorno},
 };
 use egui::{Color32, Context, Event, Id, Modifiers, PointerButton, Pos2, RawInput, Rect, ViewportId, pos2, vec2};
 use gorrion_nucleo::contrato::Estado;
@@ -27,8 +27,9 @@ struct Arrastre {
 /// ARQUITECTURA: la isla se pinta con su propio contexto y se copia a una ventana del sistema que nunca recibe el foco.
 pub struct IslaViva {
     ventana: plataforma::Isla,
-    ctx: Context,
-    raster: Raster,
+    ctx: Option<Context>,
+    raster: Option<Raster>,
+    puntos: Vec<u32>,
     eventos: Vec<Event>,
     sitio: Option<Pantalla>,
     corrida: (i32, i32),
@@ -45,12 +46,11 @@ pub struct IslaViva {
 
 impl IslaViva {
     pub fn nueva(ventana: plataforma::Isla) -> Self {
-        let ctx = Context::default();
-        tema::vestir(&ctx);
         Self {
             ventana,
-            ctx,
-            raster: Raster::default(),
+            ctx: None,
+            raster: None,
+            puntos: Vec::new(),
             eventos: Vec::new(),
             sitio: None,
             corrida: (0, 0),
@@ -129,6 +129,11 @@ impl IslaViva {
             self.sitio = self.ventana.pantalla(e.settings.hud_on_active_screen);
         }
         let p = self.sitio?;
+        let ctx = self.ctx.get_or_insert_with(|| {
+            let ctx = Context::default();
+            tema::vestir(&ctx);
+            ctx
+        });
         let mut entrada = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(LIENZO.0, LIENZO.1))),
             time: Some(ahora),
@@ -143,7 +148,7 @@ impl IslaViva {
         let mut accion = None;
         let mut caja = Rect::NOTHING;
         let mut suelta = estilo.suelta();
-        let mut s = self.ctx.run_ui(entrada, |ui| {
+        let mut s = ctx.run_ui(entrada, |ui| {
             let (viva, clave) = match ensayo {
                 Some(s) => {
                     let pulso = match s {
@@ -166,20 +171,27 @@ impl IslaViva {
             let voz: &dyn Fn(usize) -> Vec<f32> = if ensayo.is_some() { &voz_falsa } else { &|n| m.niveles(n) };
             accion = accion.or(viva.pintar(ui, origen, voz, clave));
         });
-        if self.arrastre.is_some() && self.ctx.egui_is_using_pointer() {
+        if self.arrastre.is_some() && ctx.egui_is_using_pointer() {
             self.arrastre = None;
         }
         self.caja = caja;
-        let figuras = self.ctx.tessellate(s.shapes, s.pixels_per_point);
+        let figuras = ctx.tessellate(s.shapes, s.pixels_per_point);
         let px = |v: f32| (v * p.escala).round() as i32;
-        let sucias = self.raster.pintar(&figuras, &s.textures_delta, s.pixels_per_point, (px(LIENZO.0), px(LIENZO.1)), Color32::TRANSPARENT);
+        let raster = self.raster.get_or_insert_with(Raster::default);
+        let sucias = raster.pintar(&figuras, &s.textures_delta, s.pixels_per_point, (px(LIENZO.0), px(LIENZO.1)), Color32::TRANSPARENT);
         s.textures_delta.clear();
         self.volcar(p, if suelta { 2.0 } else { SOMBRA }, !sucias.is_empty());
         if let Some(v) = s.viewport_output.get(&ViewportId::ROOT).filter(|v| v.repaint_delay.as_secs() < 3600) {
             self.pedir(ahora + v.repaint_delay.as_secs_f64());
         }
-        if self.alfa != meta || ensayo.is_some() {
+        if self.alfa != meta {
             self.pedir(ahora);
+        } else if let Some(s) = ensayo {
+            if s < 4.6 {
+                self.pedir(ahora);
+            } else {
+                self.pedir(ahora + (5.5 - s).max(0.01));
+            }
         }
         accion
     }
@@ -202,6 +214,10 @@ impl IslaViva {
             self.puesta = None;
             self.eventos.clear();
             self.eventos.push(Event::PointerGone);
+            self.ctx = None;
+            self.raster = None;
+            self.puntos = Vec::new();
+            entorno::soltar_memoria();
         }
     }
 
@@ -210,9 +226,10 @@ impl IslaViva {
     }
 
     fn volcar(&mut self, p: Pantalla, margen: f32, cambia: bool) {
+        let Some(raster) = &self.raster else { return };
         let k = p.escala;
         let zona = self.caja.expand(margen);
-        let (w, h) = (self.raster.ancho, self.raster.alto);
+        let (w, h) = (raster.ancho, raster.alto);
         let x0 = ((zona.left() * k).floor() as i32).clamp(0, w);
         let y0 = ((zona.top() * k).floor() as i32).clamp(0, h);
         let x1 = ((zona.right() * k).ceil() as i32).clamp(x0, w);
@@ -230,19 +247,20 @@ impl IslaViva {
             return;
         }
         self.puesta = Some(puesta);
-        let mut puntos = Vec::with_capacity((puesta.2 * puesta.3) as usize);
+        self.puntos.clear();
+        self.puntos.reserve((puesta.2 * puesta.3) as usize);
         for y in y0..y1 {
-            let fila = &self.raster.puntos[(y * w + x0) as usize..(y * w + x1) as usize];
+            let fila = &raster.puntos[(y * w + x0) as usize..(y * w + x1) as usize];
             if alfa == 255 {
-                puntos.extend_from_slice(fila);
+                self.puntos.extend_from_slice(fila);
             } else {
                 let a = u32::from(alfa);
-                puntos.extend(fila.iter().map(|c| {
+                self.puntos.extend(fila.iter().map(|c| {
                     let canal = |n: u32| (((c >> n) & 255) * a / 255) << n;
                     canal(24) | canal(16) | canal(8) | canal(0)
                 }));
             }
         }
-        self.ventana.pintar(puesta.0, puesta.1, puesta.2, puesta.3, &puntos);
+        self.ventana.pintar(puesta.0, puesta.1, puesta.2, puesta.3, &self.puntos);
     }
 }

@@ -2,7 +2,7 @@ use crate::{
     anticipo::Anticipo,
     audio,
     catalogo::Catalogo,
-    contrato::{APIProvider, AppSettings, DictionaryTerm, EngineID, ModelState, RescueReason},
+    contrato::{APIProvider, AppSettings, DictionaryTerm, EngineID, RescueReason},
     fallo::{Corte, Fallo, Res},
     idioma::t,
     local::Local,
@@ -233,13 +233,7 @@ impl Motor {
     fn candidatos(&self, id: EngineID, options: &AppSettings) -> Vec<EngineID> {
         let mut engines = vec![id];
         if options.fallback_enabled {
-            let instalados: Vec<EngineID> = self
-                .catalogo
-                .modelos()
-                .into_iter()
-                .filter(|m| m.state == ModelState::Installed)
-                .map(|m| m.id)
-                .collect();
+            let instalados = self.catalogo.instalados();
             for c in options.fallback_engine.into_iter().chain(EngineID::LOCAL) {
                 if instalados.contains(&c) && !engines.contains(&c) {
                     engines.push(c);
@@ -470,7 +464,7 @@ impl Motor {
         } else {
             id.provider().map_or(90, APIProvider::seconds)
         };
-        let pieces = audio::trozos(x, seconds, groq);
+        let pieces = audio::rangos(x, seconds, groq);
         let limites = Limites::default();
         let siguiente = AtomicUsize::new(0);
         let hechas: Mutex<Vec<Option<Res<Parte>>>> = Mutex::new(vec![None; pieces.len()]);
@@ -478,8 +472,8 @@ impl Motor {
         let trabajar = || {
             loop {
                 let i = siguiente.fetch_add(1, Ordering::Relaxed);
-                let Some(piece) = pieces.get(i) else { return };
-                let r = self.pieza(piece, id, settings, terms, &limites, &grupo);
+                let Some(range) = pieces.get(i) else { return };
+                let r = self.pieza(&x[range.clone()], id, settings, terms, &limites, &grupo);
                 if r.is_err() {
                     grupo.cortar();
                 }

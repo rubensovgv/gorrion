@@ -1,4 +1,8 @@
-use std::{io::Read, sync::Arc, time::Duration};
+use std::{
+    io::Read,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 #[derive(Clone, Debug, Default)]
 pub struct Peticion {
@@ -51,23 +55,29 @@ pub struct Flujo {
     pub datos: Box<dyn Read + Send>,
 }
 
-pub struct Internet(ureq::Agent);
+pub struct Internet(OnceLock<ureq::Agent>);
 
 impl Internet {
-    #[allow(deprecated)]
     pub fn nueva() -> Arc<dyn Red> {
-        let config = ureq::Agent::config_builder()
-            .http_status_as_error(false)
-            .timeout_connect(Some(Duration::from_secs(10)))
-            .user_agent(concat!("Gorrion/", env!("CARGO_PKG_VERSION")))
-            .https_only(true)
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
-                    .build(),
-            )
-            .build();
-        Arc::new(Self(config.into()))
+        Arc::new(Self(OnceLock::new()))
+    }
+
+    #[allow(deprecated)]
+    fn agente(&self) -> &ureq::Agent {
+        self.0.get_or_init(|| {
+            let config = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_connect(Some(Duration::from_secs(10)))
+                .user_agent(concat!("Gorrion/", env!("CARGO_PKG_VERSION")))
+                .https_only(true)
+                .tls_config(
+                    ureq::tls::TlsConfig::builder()
+                        .unversioned_rustls_crypto_provider(Arc::new(rustls::crypto::ring::default_provider()))
+                        .build(),
+                )
+                .build();
+            config.into()
+        })
     }
 }
 
@@ -96,12 +106,13 @@ impl Red for Internet {
             r = r.header(*nombre, valor);
         }
         let plazo = Some(Duration::from_secs_f64(p.plazo.max(1.0)));
+        let agente = self.agente();
         let respuesta = if p.cuerpo.is_empty() {
             let r = r.body(()).map_err(|_| FalloRed::SinConexion)?;
-            self.0.run(self.0.configure_request(r).timeout_global(plazo).build())
+            agente.run(agente.configure_request(r).timeout_global(plazo).build())
         } else {
             let r = r.body(p.cuerpo.as_slice()).map_err(|_| FalloRed::SinConexion)?;
-            self.0.run(self.0.configure_request(r).timeout_global(plazo).build())
+            agente.run(agente.configure_request(r).timeout_global(plazo).build())
         }
         .map_err(traducir)?;
         let (partes, mut cuerpo) = respuesta.into_parts();
@@ -118,7 +129,7 @@ impl Red for Internet {
 
     fn abrir(&self, url: &str, desde: u64) -> Result<Flujo, FalloRed> {
         let respuesta = self
-            .0
+            .agente()
             .get(url)
             .header("Range", format!("bytes={desde}-"))
             .config()

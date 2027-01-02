@@ -234,6 +234,16 @@ pub fn arrancar_solo(activo: bool) -> Res<()> {
 pub fn memoria() -> u64 {
     std::fs::read_to_string("/proc/meminfo")
         .ok()
-        .and_then(|s| s.lines().next()?.split_whitespace().nth(1)?.parse::<u64>().ok())
+        .and_then(|s| {
+            let leer = |clave: &str| {
+                s.lines()
+                    .find(|l| l.starts_with(clave))?
+                    .split_whitespace()
+                    .nth(1)?
+                    .parse::<u64>()
+                    .ok()
+            };
+            leer("MemAvailable:").or_else(|| leer("MemTotal:"))
+        })
         .map_or(8 << 30, |k| k * 1024)
 }

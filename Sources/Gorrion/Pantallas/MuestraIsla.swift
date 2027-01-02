@@ -8,6 +8,7 @@ struct IslaDeMuestra: View {
     let pulso: PulsoIsla
     let voz: VozDeMuestra
     var negro = false
+    @Environment(\.muestraParada) private var parada
     private var graba: Bool { if case .graba = pulso { true } else { false } }
 
     var body: some View {
@@ -16,10 +17,15 @@ struct IslaDeMuestra: View {
                 HStack(spacing: 7) {
                     switch pulso {
                     case .graba(let d):
-                        TimelineView(.periodic(from: d, by: 1)) { t in
-                            Text(Formato.reloj(t.date.timeIntervalSince(d))).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
+                        if parada {
+                            Text(Formato.reloj(12)).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
+                                .frame(minWidth: 24, alignment: .leading)
+                        } else {
+                            TimelineView(.periodic(from: d, by: 1)) { t in
+                                Text(Formato.reloj(t.date.timeIntervalSince(d))).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
+                            }
+                            .frame(minWidth: 24, alignment: .leading)
                         }
-                        .frame(minWidth: 24, alignment: .leading)
                         OndaHUD(medidor: voz).frame(minWidth: 48)
                     case .trabaja(let d):
                         Text(t("Transcribiendo", "Transcribing")).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
@@ -147,8 +153,12 @@ struct EscritorioDeMuestra: View {
 enum DockDeMuestra {
     /// Las capturas de prueba no deben enseñar las apps de nadie.
     static var soloSistema = false
+    private static var cache: [NSImage]?
 
-    static let iconos: [NSImage] = {
+    static func limpiar() { cache = nil }
+
+    static var iconos: [NSImage] {
+        if let cache { return cache }
         let sistema = ["/System/Library/CoreServices/Finder.app"]
             + ["Launchpad", "Mail", "Calendar", "Notes", "Music", "Photos", "System Settings", "Messages", "Maps"].map { "/System/Applications/\($0).app" }
         let suyas = soloSistema ? [] : (CFPreferencesCopyAppValue("persistent-apps" as CFString, "com.apple.dock" as CFString) as? [[String: Any]] ?? []).compactMap { a -> String? in
@@ -156,13 +166,23 @@ enum DockDeMuestra {
             guard let s = datos?["_CFURLString"] as? String else { return nil }
             return URL(string: s)?.path ?? s
         }
-        // Solo carpetas locales de apps: una app en un disco de red caído dejaría la página congelada.
         let sitios = ["/Applications/", "/System/", NSHomeDirectory() + "/Applications/"]
         var vistas = Set<String>()
-        return ([sistema[0]] + suyas + sistema.dropFirst())
+        let lista = ([sistema[0]] + suyas + sistema.dropFirst())
             .filter { r in sitios.contains { r.hasPrefix($0) } }
             .filter { $0.hasSuffix(".app") || $0.hasSuffix(".app/") }
             .filter { vistas.insert(($0 as NSString).standardizingPath).inserted && FileManager.default.fileExists(atPath: $0) }
-            .prefix(9).map { NSWorkspace.shared.icon(forFile: $0) }
-    }()
+            .prefix(9).map { ruta -> NSImage in
+                let grande = NSWorkspace.shared.icon(forFile: ruta)
+                let tam = NSSize(width: 36, height: 36)
+                let img = NSImage(size: tam)
+                img.lockFocus()
+                NSGraphicsContext.current?.imageInterpolation = .high
+                grande.draw(in: NSRect(origin: .zero, size: tam), from: .zero, operation: .copy, fraction: 1)
+                img.unlockFocus()
+                return img
+            }
+        cache = lista
+        return lista
+    }
 }

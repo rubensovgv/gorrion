@@ -14,6 +14,7 @@ private final class FakeOutput: AudioOutput {
     var levels = [Float]()
     var drift: Float?
     var reads = 0
+    var observes = 0
   }
   let state = Mutex(State())
   let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -66,7 +67,10 @@ private final class FakeOutput: AudioOutput {
     return true
   }
   func observe(_ states: [OutputState]?, change: @escaping @Sendable () -> Void) {
-    state.withLock { $0.change = states == nil ? nil : change }
+    state.withLock {
+      if states != nil { $0.observes += 1 }
+      $0.change = states == nil ? nil : change
+    }
   }
   func update(_ body: (inout OutputState) -> Void) {
     let notify = state.withLock { s in
@@ -726,5 +730,26 @@ private extension Capture {
   }
   try await Task.sleep(for: .milliseconds(50))
   #expect(a.output.balance == 0.5)
+  f.shutdown()
+}
+
+@Test func fondoNoReobservaEnBucleTrasBluetooth() async throws {
+  let a = try FakeOutput()
+  a.update { $0.inputRate = 48000 }
+  let f = a.controller()
+  let id = UUID()
+  await f.begin(id, .lower, nil)
+  f.end(id)
+  await f.restored()
+  #expect(!a.file)
+  let antes = a.state.withLock { $0.observes }
+  for i in 0..<40 {
+    a.update { $0.volume = 0.375 + Float(i % 2) * 0.001 }
+  }
+  try await Task.sleep(for: .milliseconds(80))
+  let despues = a.state.withLock { $0.observes }
+  #expect(despues == antes)
+  a.update { $0.inputRate = 24000 }
+  try await eventually { a.state.withLock { $0.change == nil } }
   f.shutdown()
 }

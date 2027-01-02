@@ -20,7 +20,9 @@ actor PrefixCache {
         defer { try? handle.close() }
         try handle.seek(toOffset: offset)
         guard let bytes = try handle.read(upToCount: 91 * 64000) else { return }
-        let samples = bytes.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        let usable = bytes.count & ~3
+        guard usable > 0 else { return }
+        let samples = bytes.prefix(usable).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
         guard let piece = Audio.chunks(samples, seconds: 90).first,
           piece.samples.count < samples.count
         else { return }

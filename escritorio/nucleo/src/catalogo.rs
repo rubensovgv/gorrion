@@ -127,6 +127,13 @@ impl Catalogo {
         .find(|r| fs::metadata(r).is_ok_and(|m| m.len() == a.bytes))
     }
 
+    pub fn instalados(&self) -> Vec<EngineID> {
+        EngineID::LOCAL
+            .into_iter()
+            .filter(|&id| self.archivo(id).is_some_and(|a| self.carpeta(id).join(&a.nombre).exists()))
+            .collect()
+    }
+
     pub fn modelos(&self) -> Vec<ModelInfo> {
         EngineID::LOCAL
             .into_iter()

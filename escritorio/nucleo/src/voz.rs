@@ -2,6 +2,7 @@ use crate::{contrato::EngineID, local::recursos, palabras::clave};
 use fancy_regex::Regex;
 use gorrion_motor::Voz;
 use std::{
+    borrow::Cow,
     collections::HashSet,
     sync::{LazyLock, Mutex},
 };
@@ -30,6 +31,12 @@ pub fn probabilidades(x: &[f32]) -> Vec<f32> {
     vad.as_mut().map(|v| v.probabilidades(x)).unwrap_or_default()
 }
 
+pub fn vaciar() {
+    if let Ok(mut vad) = VAD.lock() {
+        *vad = None;
+    }
+}
+
 pub struct Analisis {
     pub muestras: Vec<f32>,
     pub segundos: f64,
@@ -48,13 +55,14 @@ pub fn analizar(x: &[f32], engine: Option<EngineID>) -> Analisis {
     if x.is_empty() {
         return Analisis { muestras: Vec::new(), segundos: 0.0, revisar: false };
     }
-    let mut padded = if x.len() < 24000 {
-        let mut v = vec![0.0; 3200];
+    let mut padded: Cow<'_, [f32]> = if x.len() < 24000 {
+        let mut v = Vec::with_capacity(3200 + x.len() + 19200);
+        v.resize(3200, 0.0);
         v.extend_from_slice(x);
         v.resize(v.len() + 19200, 0.0);
-        v
+        Cow::Owned(v)
     } else {
-        x.to_vec()
+        Cow::Borrowed(x)
     };
     let mut probs = probabilidades(&padded);
     if probs.is_empty() {
@@ -74,8 +82,8 @@ pub fn analizar(x: &[f32], engine: Option<EngineID>) -> Analisis {
             continue;
         }
         let mut levels: Vec<f32> = padded[a..b].chunks(320).map(pico).collect();
-        levels.sort_by(f32::total_cmp);
-        let peak = levels[levels.len() * 95 / 100];
+        let idx = levels.len() * 95 / 100;
+        let peak = *levels.select_nth_unstable_by(idx, f32::total_cmp).1;
         if !(peak > 0.00002 && peak < 0.08) {
             continue;
         }
@@ -85,7 +93,7 @@ pub fn analizar(x: &[f32], engine: Option<EngineID>) -> Analisis {
             && hay_voz(&extra)
             && (boosted.len() < 48000 || extra.iter().filter(|v| **v > 0.65).take(4).count() == 4)
         {
-            padded[a..b].copy_from_slice(&boosted);
+            padded.to_mut()[a..b].copy_from_slice(&boosted);
             for (k, v) in extra.iter().enumerate() {
                 if desde + k < next {
                     probs[desde + k] = *v;
@@ -109,7 +117,7 @@ pub fn analizar(x: &[f32], engine: Option<EngineID>) -> Analisis {
     let largo = engine == Some(EngineID::ParakeetV3) && x.len() > 30 * 16000;
     let (preroll, tail) = if largo { (16000, 16000) } else { (3840, 4480) };
     let corto = x.len() < 32000;
-    let mut result = Vec::new();
+    let mut result = Vec::with_capacity(padded.len());
     let mut start =
         if corto { 0 } else { (strong.first().copied().unwrap_or(0) * 512).saturating_sub(preroll) };
     let mut last = start;

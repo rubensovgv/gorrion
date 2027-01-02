@@ -102,7 +102,8 @@ extension LiveGorrion {
         var lastCheck = start
         while !Task.isCancelled, active?.id == entry.id {
           try? await Task.sleep(
-            for: .milliseconds(phase == .starting ? 10 : 250), tolerance: .milliseconds(phase == .starting ? 0 : 50))
+            for: .milliseconds(phase == .starting ? 20 : 250),
+            tolerance: .milliseconds(phase == .starting ? 5 : 50))
           guard !Task.isCancelled, active?.id == entry.id else { return }
           let now = ProcessInfo.processInfo.systemUptime
           let beat = input.heartbeat.load(ordering: .acquiring)
@@ -248,16 +249,17 @@ extension LiveGorrion {
     // CRÍTICO: la toma no está escrita hasta que el disco ha admitido su cola; ese intento tiene su
     // propio límite.
     let unsaved = Self.unsaved
-    let written = Task {
-      await closing.value
-      while input.unsettled.load(ordering: .acquiring) {
+    let written = Task { [weak self] in
+      await Self.wait(closing, seconds: 10)
+      for _ in 0..<350 where !Task.isCancelled && input.unsettled.load(ordering: .acquiring) {
         try? await Task.sleep(for: .milliseconds(100))
       }
-      guard input.unsaved.load(ordering: .acquiring) else { return }
-      notice = .failed(entryID: entry.id, message: unsaved)
-      if let i = history.firstIndex(where: { $0.id == entry.id }) {
-        history[i].errorMessage = unsaved
-        saveHistory()
+      if let self, self.draining === input { self.draining = nil }
+      guard !Task.isCancelled, let self, input.unsaved.load(ordering: .acquiring) else { return }
+      self.notice = .failed(entryID: entry.id, message: unsaved)
+      if let i = self.history.firstIndex(where: { $0.id == entry.id }) {
+        self.history[i].errorMessage = unsaved
+        self.saveHistory()
       }
     }
 

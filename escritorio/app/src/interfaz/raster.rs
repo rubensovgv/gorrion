@@ -18,6 +18,8 @@ pub struct Raster {
     pub puntos: Vec<u32>,
     texturas: HashMap<TextureId, Textura>,
     huellas: Vec<u64>,
+    nuevas: Vec<u64>,
+    trazos: Vec<Trazo>,
 }
 
 struct Textura {
@@ -68,7 +70,9 @@ impl Raster {
             self.puntos = vec![0; (w * h) as usize];
             self.huellas = Vec::new();
         }
-        let trazos = self.trazos(piezas, escala);
+        let mut trazos = std::mem::take(&mut self.trazos);
+        trazos.clear();
+        self.llenar_trazos(piezas, escala, &mut trazos);
         let sucias = self.comparar(&trazos, fondo);
         for c in &sucias {
             for y in c.y0..c.y1 {
@@ -81,6 +85,7 @@ impl Raster {
                 }
             }
         }
+        self.trazos = trazos;
         for id in &cambios.free {
             self.texturas.remove(id);
         }
@@ -98,6 +103,7 @@ impl Raster {
                             let a = (y + f) * t.w as usize + x;
                             t.puntos[a..a + w].copy_from_slice(&img.pixels()[f * w..(f + 1) * w]);
                         }
+                        t.version += 1;
                     }
                     _ => {
                         let version = self.texturas.get(id).map_or(0, |t| t.version + 1);
@@ -109,19 +115,17 @@ impl Raster {
         }
     }
 
-    fn trazos(&self, piezas: &[ClippedPrimitive], escala: f32) -> Vec<Trazo> {
+    fn llenar_trazos(&self, piezas: &[ClippedPrimitive], escala: f32, r: &mut Vec<Trazo>) {
         let toda = Caja { x0: 0, y0: 0, x1: self.ancho, y1: self.alto };
-        let mut r = Vec::with_capacity(4096);
         for p in piezas {
             let Primitive::Mesh(m) = &p.primitive else { continue };
             let borde = |v: f32| (v * escala).round() as i32;
             let c = p.clip_rect;
             let marco = Caja { x0: borde(c.min.x), y0: borde(c.min.y), x1: borde(c.max.x), y1: borde(c.max.y) }.cruce(toda);
             if !marco.vacia() {
-                self.malla(m, escala, marco, &mut r);
+                self.malla(m, escala, marco, r);
             }
         }
-        r
     }
 
     fn malla(&self, m: &Mesh, escala: f32, marco: Caja, r: &mut Vec<Trazo>) {
@@ -185,7 +189,9 @@ impl Raster {
         let cols = (self.ancho + LADO - 1) / LADO;
         let filas = (self.alto + LADO - 1) / LADO;
         let base = u64::from(argb(fondo)) | 1 << 40;
-        let mut nuevas = vec![base; (cols * filas) as usize];
+        let mut nuevas = std::mem::take(&mut self.nuevas);
+        nuevas.clear();
+        nuevas.resize((cols * filas) as usize, base);
         for t in trazos {
             let h = self.huella(t);
             let c = t.caja;
@@ -217,7 +223,7 @@ impl Raster {
                 }
             }
         }
-        self.huellas = nuevas;
+        self.nuevas = std::mem::replace(&mut self.huellas, nuevas);
         r
     }
 
@@ -262,15 +268,57 @@ impl Raster {
             Forma::Copia { tex, u, v, tinte } => {
                 let Some(t) = self.texturas.get(tex) else { return };
                 let base = self.ancho as usize;
-                for y in corte.y0..corte.y1 {
-                    let Some(ty) = t.dentro(y + v, t.h) else { continue };
-                    let destino = &mut self.puntos[y as usize * base..(y as usize + 1) * base];
-                    for x in corte.x0..corte.x1 {
-                        let Some(tx) = t.dentro(x + u, t.w) else { continue };
-                        let c = t.puntos[(ty * t.w + tx) as usize];
-                        if c != Color32::TRANSPARENT {
-                            let p = &mut destino[x as usize];
-                            *p = sobre(argb(por(c, *tinte)), *p);
+                let blanca = *tinte == Color32::WHITE;
+                if !t.repite {
+                    let y0 = corte.y0.max(-*v);
+                    let y1 = corte.y1.min(t.h - *v);
+                    let x0 = corte.x0.max(-*u);
+                    let x1 = corte.x1.min(t.w - *u);
+                    if x0 >= x1 || y0 >= y1 {
+                        return;
+                    }
+                    let tx0 = (x0 + *u) as usize;
+                    let len = (x1 - x0) as usize;
+                    for y in y0..y1 {
+                        let ty = (y + *v) as usize;
+                        let origen = &t.puntos[ty * t.w as usize + tx0..ty * t.w as usize + tx0 + len];
+                        let destino = &mut self.puntos[y as usize * base + x0 as usize..y as usize * base + x1 as usize];
+                        if blanca {
+                            for (p, &c) in destino.iter_mut().zip(origen) {
+                                if c != Color32::TRANSPARENT {
+                                    *p = sobre(argb(c), *p);
+                                }
+                            }
+                        } else {
+                            for (p, &c) in destino.iter_mut().zip(origen) {
+                                if c != Color32::TRANSPARENT {
+                                    *p = sobre(argb(por(c, *tinte)), *p);
+                                }
+                            }
+                        }
+                    }
+                } else if t.w > 0 && t.h > 0 {
+                    let mut ty = (corte.y0 + *v).rem_euclid(t.h);
+                    let tx_inicio = (corte.x0 + *u).rem_euclid(t.w);
+                    for y in corte.y0..corte.y1 {
+                        let fila_tex = &t.puntos[ty as usize * t.w as usize..(ty as usize + 1) * t.w as usize];
+                        if fila_tex.iter().any(|&c| c != Color32::TRANSPARENT) {
+                            let destino = &mut self.puntos[y as usize * base + corte.x0 as usize..y as usize * base + corte.x1 as usize];
+                            let mut tx = tx_inicio;
+                            for p in destino {
+                                let c = fila_tex[tx as usize];
+                                if c != Color32::TRANSPARENT {
+                                    *p = sobre(argb(if blanca { c } else { por(c, *tinte) }), *p);
+                                }
+                                tx += 1;
+                                if tx == t.w {
+                                    tx = 0;
+                                }
+                            }
+                        }
+                        ty += 1;
+                        if ty == t.h {
+                            ty = 0;
                         }
                     }
                 }
@@ -284,14 +332,6 @@ impl Raster {
 }
 
 impl Textura {
-    fn dentro(&self, n: i32, tope: i32) -> Option<i32> {
-        if (0..tope).contains(&n) {
-            Some(n)
-        } else {
-            self.repite.then(|| n.rem_euclid(tope))
-        }
-    }
-
     fn muestra(&self, u: f32, v: f32) -> [f32; 4] {
         let (x, y) = (u * self.w as f32 - 0.5, v * self.h as f32 - 0.5);
         let (fx, fy) = (x - x.floor(), y - y.floor());

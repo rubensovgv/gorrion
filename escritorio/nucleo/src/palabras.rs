@@ -4,7 +4,7 @@ use spellbook::Dictionary;
 use std::{
     collections::{HashMap, HashSet},
     path::PathBuf,
-    sync::{LazyLock, OnceLock},
+    sync::{LazyLock, Mutex},
 };
 use unicode_normalization::{UnicodeNormalization, char::is_combining_mark};
 use uuid::Uuid;
@@ -18,10 +18,11 @@ static MULETILLAS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(?<![\w-])[¿¡]?(?:eh+|em+m+|mmm+|uh+|uh?m+|er+)\b(?!-)[,?!\. ]*").unwrap()
 });
 static TROZOS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\p{L}\p{N}]+(?:/[\p{L}\p{N}]+)*").unwrap());
-static LEXICO: OnceLock<Vec<Dictionary>> = OnceLock::new();
+static LEXICO: Mutex<Option<Vec<Dictionary>>> = Mutex::new(None);
 
-fn lexico() -> &'static [Dictionary] {
-    LEXICO.get_or_init(|| {
+fn en_lexico(word: &str) -> bool {
+    let mut g = LEXICO.lock().unwrap_or_else(|e| e.into_inner());
+    let lista = g.get_or_insert_with(|| {
         [
             (include_str!("../lexico/es_ES.aff"), include_str!("../lexico/es_ES.dic")),
             (include_str!("../lexico/en_US.aff"), include_str!("../lexico/en_US.dic")),
@@ -29,7 +30,14 @@ fn lexico() -> &'static [Dictionary] {
         .into_iter()
         .filter_map(|(aff, dic)| Dictionary::new(aff, dic).ok())
         .collect()
-    })
+    });
+    lista.iter().any(|d| d.check(word))
+}
+
+pub fn vaciar() {
+    if let Ok(mut g) = LEXICO.lock() {
+        *g = None;
+    }
 }
 
 pub fn handy() -> Vec<String> {
@@ -90,7 +98,7 @@ pub fn sonido(s: &str) -> String {
         ("tt", "t"),
     ]
     .iter()
-    .fold(s.to_string(), |s, (a, b)| s.replace(a, b))
+    .fold(s.to_string(), |s, (a, b)| if s.contains(a) { s.replace(a, b) } else { s })
 }
 
 pub fn cerca(a: &str, b: &str) -> bool {
@@ -100,12 +108,13 @@ pub fn cerca(a: &str, b: &str) -> bool {
         return false;
     }
     let mut row: Vec<usize> = (0..=b.len()).collect();
+    let mut next = vec![0; b.len() + 1];
     for (i, c) in a.iter().enumerate() {
-        let mut next = vec![i + 1];
+        next[0] = i + 1;
         for (j, d) in b.iter().enumerate() {
-            next.push((row[j] + usize::from(c != d)).min(row[j + 1] + 1).min(next[j] + 1));
+            next[j + 1] = (row[j] + usize::from(c != d)).min(row[j + 1] + 1).min(next[j] + 1);
         }
-        row = next;
+        std::mem::swap(&mut row, &mut next);
     }
     row[b.len()] <= if corto >= 9 { 2 } else { 1 }
 }
@@ -134,9 +143,9 @@ pub fn corregir(text: &str, terms: &[DictionaryTerm], fillers: bool) -> (String,
     let mut cache: HashMap<String, bool> = HashMap::new();
     let mut conocida = |s: &str| -> bool {
         let word = s.to_lowercase();
-        *cache.entry(word).or_insert_with_key(|w| {
-            COMUNES.contains(clave(w).as_str()) || lexico().iter().any(|d| d.check(w))
-        })
+        *cache
+            .entry(word)
+            .or_insert_with_key(|w| COMUNES.contains(clave(w).as_str()) || en_lexico(w))
     };
     let spans: Vec<(usize, usize)> =
         TROZOS.find_iter(&result).flatten().map(|m| (m.start(), m.end())).collect();
@@ -160,21 +169,22 @@ pub fn corregir(text: &str, terms: &[DictionaryTerm], fillers: bool) -> (String,
                 break;
             }
             let original = &result[spans[i].0..spans[j].1];
+            let lower = original.to_lowercase();
             let k = clave(original);
             let phonetic = sonido(&k);
             let largo = k.chars().count();
+            let elegible = largo >= 5
+                && !COMUNES.contains(k.as_str())
+                && (j == i
+                    || original
+                        .split(' ')
+                        .filter(|p| !p.is_empty())
+                        .all(|p| !COMUNES.contains(clave(p).as_str()) && p.chars().count() >= 2));
             for (t, target, aliases, s) in &rules {
                 let mut score = 0;
-                if original == t.term || aliases.contains(&original.to_lowercase()) {
+                if original == t.term || aliases.iter().any(|a| a == &lower) {
                     score = 4;
-                } else if largo >= 5
-                    && !COMUNES.contains(k.as_str())
-                    && (j == i
-                        || original
-                            .split(' ')
-                            .filter(|p| !p.is_empty())
-                            .all(|p| !COMUNES.contains(clave(p).as_str()) && p.chars().count() >= 2))
-                {
+                } else if elegible {
                     if k == *target {
                         score = 3;
                     } else if phonetic == *s {

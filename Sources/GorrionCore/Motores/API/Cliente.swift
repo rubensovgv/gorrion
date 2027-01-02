@@ -89,6 +89,7 @@ extension Client {
     r.httpMethod = "POST"
     r.setValue("multipart/form-data; boundary=" + boundary, forHTTPHeaderField: "Content-Type")
     var body = Data()
+    body.reserveCapacity(clip.data.count + 2048)
     func line(_ value: String) { body.append(Data((value + "\r\n").utf8)) }
     for (name, value) in fields {
       if let value, !value.isEmpty {

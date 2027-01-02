@@ -1427,7 +1427,7 @@ dependencies = [
 
 [[package]]
 name = "gorrion"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "accesskit_winit",
  "chrono",
@@ -1455,14 +1455,14 @@ dependencies = [
 
 [[package]]
 name = "gorrion-motor"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "cc",
 ]
 
 [[package]]
 name = "gorrion-nucleo"
-version = "1.0.0"
+version = "1.0.1"
 dependencies = [
  "base64 0.22.1",
  "chrono",

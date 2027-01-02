@@ -1,7 +1,11 @@
 use windows::{
     Win32::{
         Globalization::GetUserDefaultUILanguage,
-        System::Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+        System::{
+            Console::{ATTACH_PARENT_PROCESS, AttachConsole},
+            Memory::{GetProcessHeap, HEAP_FLAGS, HeapCompact},
+            Threading::{GetCurrentProcess, SetProcessWorkingSetSize},
+        },
         UI::WindowsAndMessaging::{
             MB_ICONERROR, MB_OK, MB_SETFOREGROUND, MessageBoxW, SPI_GETCLIENTAREAANIMATION, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
             SystemParametersInfoW,
@@ -32,7 +36,14 @@ pub fn consola() {
     let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
 }
 
-pub fn soltar_memoria() {}
+pub fn soltar_memoria() {
+    unsafe {
+        if let Ok(h) = GetProcessHeap() {
+            let _ = HeapCompact(h, HEAP_FLAGS(0));
+        }
+        let _ = SetProcessWorkingSetSize(GetCurrentProcess(), usize::MAX, usize::MAX);
+    }
+}
 
 pub fn al_terminar(_: impl FnOnce() + Send + 'static) {}
 

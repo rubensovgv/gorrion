@@ -95,14 +95,14 @@ impl APIProvider {
         }
     }
 
-    fn peticion(self, c: &Clip, plazo: f64) -> Peticion {
+    fn peticion(self, c: Clip, plazo: f64) -> Peticion {
         let idioma = c.language.unwrap_or("").to_string();
         let texto = |s: &str| s.to_string();
         match self {
             Self::Groq => multipart(
                 self.endpoint(),
                 plazo,
-                c,
+                &c,
                 vec![
                     (
                         "model",
@@ -121,7 +121,7 @@ impl APIProvider {
             Self::OpenAI => {
                 let mut campos = vec![("model", texto("gpt-transcribe")), ("languages[]", idioma)];
                 campos.extend(c.palabras().iter().take(100).map(|w| ("keywords[]", texto(w))));
-                multipart(self.endpoint(), plazo, c, campos)
+                multipart(self.endpoint(), plazo, &c, campos)
             }
             Self::Mistral => {
                 let mut campos = vec![
@@ -130,7 +130,7 @@ impl APIProvider {
                     ("diarize", texto("false")),
                 ];
                 campos.extend(c.palabras().iter().take(100).map(|w| ("context_bias", texto(w))));
-                multipart(self.endpoint(), plazo, c, campos)
+                multipart(self.endpoint(), plazo, &c, campos)
             }
             Self::ElevenLabs => {
                 let mut campos = vec![
@@ -151,7 +151,7 @@ impl APIProvider {
                         .take(100)
                         .map(|w| ("keyterms", texto(w))),
                 );
-                multipart(self.endpoint(), plazo, c, campos)
+                multipart(self.endpoint(), plazo, &c, campos)
             }
             Self::Gemini => {
                 let idiomas: Vec<&str> = c.language.into_iter().collect();
@@ -187,7 +187,7 @@ impl APIProvider {
                     }
                 }
                 let mut p = Peticion::nueva("POST", &url, plazo).con("Content-Type", "audio/flac");
-                p.cuerpo = c.datos.clone();
+                p.cuerpo = c.datos;
                 p
             }
         }
@@ -225,7 +225,7 @@ impl APIProvider {
     ) -> Res<String> {
         let clip = Clip { datos: audio::flac(x)?, id, language, terms };
         let plazo = 10.0 + x.len() as f64 / 160000.0;
-        let peticion = self.autorizar(self.peticion(&clip, plazo), key);
+        let peticion = self.autorizar(self.peticion(clip, plazo), key);
         for attempt in 0..2 {
             corte.comprobar()?;
             match red.enviar(&peticion) {

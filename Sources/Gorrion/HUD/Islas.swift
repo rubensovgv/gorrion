@@ -132,6 +132,7 @@ struct NucleoIsla: View {
     let medidor: any AudioMeter
     /// Solo cambia el gorrión suelto. Con los botones abiertos hay fondo negro y vuelve a blanco.
     var negro = false
+    @Environment(\.muestraParada) private var parada
 
     private var graba: Bool { if case .graba = pulso { true } else { false } }
 
@@ -143,8 +144,12 @@ struct NucleoIsla: View {
                 switch pulso {
                 case .graba(let d):
                     Circle().fill(Tono.naranja).frame(width: 7, height: 7)
-                    TimelineView(.periodic(from: d, by: 1)) { t in
-                        Text(Formato.reloj(t.date.timeIntervalSince(d))).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
+                    if parada {
+                        Text(Formato.reloj(12)).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
+                    } else {
+                        TimelineView(.periodic(from: d, by: 1)) { t in
+                            Text(Formato.reloj(t.date.timeIntervalSince(d))).font(Letra.pixel(11)).foregroundStyle(Tono.luz).fixedSize()
+                        }
                     }
                 case .trabaja(let d): PuntosHUD(desde: d).frame(width: 34)
                 case .listo: hecho
@@ -184,6 +189,7 @@ private struct AroIsla: View {
     let medidor: any AudioMeter
     @Environment(\.accessibilityReduceMotion) private var quieto
     @Environment(\.muestraParada) private var detenida
+    @Environment(\.ritmoMuestra) private var ritmo
 
     var body: some View {
         ZStack {
@@ -193,7 +199,7 @@ private struct AroIsla: View {
             case .listo: Circle().stroke(Tono.naranja, lineWidth: 1.5)
             case .graba:
                 let acento = Acento.actual.nsColor.cgColor
-                Lienzo(parado: detenida) { c, tam, _ in
+                Lienzo(ritmo: ritmo, parado: detenida) { c, tam, _ in
                     let v = medidor.levels(count: 6)
                     let parte = 0.06 + 0.94 * min(1, CGFloat(v.reduce(0, +)) / CGFloat(max(1, v.count)) * 1.3)
                     c.setStrokeColor(acento); c.setLineWidth(1.5); c.setLineCap(.round)
@@ -202,17 +208,16 @@ private struct AroIsla: View {
                 }
                 .padding(-1)
             case .trabaja(let d):
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: quieto)) { t in
-                    arco(0.22, Tono.luz).rotationEffect(.degrees(quieto ? 0 : t.date.timeIntervalSince(d) * 300))
+                Lienzo(ritmo: 20, parado: quieto || detenida) { c, tam, ahora in
+                    let giro = quieto ? 0 : ahora.timeIntervalSince(d) * 300 * .pi / 180
+                    let inicio = -.pi / 2 + giro
+                    c.setStrokeColor(gray: 0.955, alpha: 1); c.setLineWidth(1.5); c.setLineCap(.round)
+                    c.addArc(center: CGPoint(x: tam.width / 2, y: tam.height / 2), radius: tam.width / 2 - 1, startAngle: inicio, endAngle: inicio + 0.22 * 2 * .pi, clockwise: false)
+                    c.strokePath()
                 }
+                .padding(-1)
             }
         }
-    }
-
-    private func arco(_ parte: Double, _ color: Color) -> some View {
-        Circle().trim(from: 0.5 - parte / 2, to: 0.5 + parte / 2)
-            .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-            .rotationEffect(.degrees(-90))
     }
 }
 
@@ -229,7 +234,7 @@ private struct AveSuelta: View {
             case .graba where !quieto:
                 Pico(medidor: medidor, activo: !detenida) { cuadro(["cerrado", "medio", "abierto"][$0]) }
             case .trabaja(let d):
-                TimelineView(.animation(minimumInterval: 1 / 30, paused: quieto)) { t in
+                TimelineView(.animation(minimumInterval: 1 / 20, paused: quieto || detenida)) { t in
                     cuadro("cerrado").opacity(quieto ? 0.7 : 0.8 + 0.2 * cos(t.date.timeIntervalSince(d) * 6))
                 }
             default: cuadro("cerrado")
@@ -249,11 +254,12 @@ private struct OndaSuelta: View {
     let pulso: PulsoIsla
     @Environment(\.accessibilityReduceMotion) private var quieto
     @Environment(\.muestraParada) private var detenida
+    @Environment(\.ritmoMuestra) private var ritmo
     private static let barras = 22
 
     var body: some View {
         let acento = Acento.actual.nsColor.cgColor
-        Lienzo(parado: parada || detenida) { c, tam, ahora in
+        Lienzo(ritmo: ritmo, parado: parada || detenida) { c, tam, ahora in
             let alturas = alturas(ahora)
             let paso = tam.width / CGFloat(alturas.count)
             let barras = alturas.enumerated().map { i, a in

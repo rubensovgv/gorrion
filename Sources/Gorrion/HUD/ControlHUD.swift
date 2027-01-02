@@ -45,6 +45,8 @@ final class ControlHUD {
     private(set) var panel: PanelHUD
     private let vista: PrimeraPulsacion
     private var cierre: Task<Void, Never>?
+    private var vigilanciaSenal: Task<Void, Never>?
+    nonisolated(unsafe) private var observadorEspacio: NSObjectProtocol?
     private var ultimoAviso: Int
     private var mostradoEn = Date.distantPast
     private var fasePrevia: DictationPhase = .idle
@@ -59,11 +61,17 @@ final class ControlHUD {
         vista = PrimeraPulsacion(rootView: AnyView(VistaHUD(modelo: modelo, estado: estado, abrirHistorial: abrirHistorial)))
         vista.sizingOptions = []
         panel.contentView = vista
-        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
+        observadorEspacio = NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.asegurarEnPantalla() }
         }
-        inicio.preparar(modelo.settings.soundName); fin.preparar(modelo.settings.soundName)
+        if modelo.settings.sounds {
+            inicio.preparar(modelo.settings.soundName); fin.preparar(modelo.settings.soundName)
+        }
         observar()
+    }
+
+    deinit {
+        if let observadorEspacio { NSWorkspace.shared.notificationCenter.removeObserver(observadorEspacio) }
     }
 
     private func observar() {
@@ -176,13 +184,14 @@ final class ControlHUD {
     }
 
     private func vigilarSenal() {
+        vigilanciaSenal?.cancel()
         estado.sinSenal = true
-        Task { [weak self] in
-            while let self, self.estado.sinSenal, self.escucha {
+        vigilanciaSenal = Task { [weak self] in
+            while let self, !Task.isCancelled, self.estado.sinSenal, self.escucha {
                 if self.modelo.meter.level > 0.04 { self.estado.sinSenal = false }
                 try? await Task.sleep(for: .milliseconds(200))
             }
-            self?.estado.sinSenal = false
+            if let self, !Task.isCancelled { self.estado.sinSenal = false }
         }
     }
 

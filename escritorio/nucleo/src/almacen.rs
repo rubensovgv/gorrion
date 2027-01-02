@@ -63,7 +63,13 @@ impl Almacen {
         let existia = archivo.exists();
         let db = Connection::open(&archivo)?;
         db.busy_timeout(Duration::from_secs(1))?;
-        db.execute_batch("CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value BLOB NOT NULL)")?;
+        db.execute_batch(
+            "PRAGMA journal_mode = WAL;
+             PRAGMA synchronous = NORMAL;
+             PRAGMA cache_size = -256;
+             PRAGMA temp_store = MEMORY;
+             CREATE TABLE IF NOT EXISTS state (name TEXT PRIMARY KEY, value BLOB NOT NULL)",
+        )?;
         let yo = Self { raiz: raiz.into(), db };
         if !existia {
             yo.guardar("settings", &AppSettings::default())?;
@@ -161,16 +167,21 @@ impl Almacen {
 }
 
 fn migrar(datos: &[u8]) -> Res<AppSettings> {
-    let Value::Object(campos) = serde_json::from_slice(datos)? else { return Err(Fallo::guardar()) };
-    let mut base = serde_json::to_value(AppSettings { welcomed: true, ..AppSettings::default() })?;
-    for (k, v) in campos {
-        let mut candidata = base.clone();
-        candidata[&k] = v;
-        if serde_json::from_value::<AppSettings>(candidata.clone()).is_ok() {
-            base = candidata;
+    let mut s: AppSettings = match serde_json::from_slice(datos) {
+        Ok(s) => s,
+        Err(_) => {
+            let Value::Object(campos) = serde_json::from_slice(datos)? else { return Err(Fallo::guardar()) };
+            let mut base = serde_json::to_value(AppSettings { welcomed: true, ..AppSettings::default() })?;
+            for (k, v) in campos {
+                let mut candidata = base.clone();
+                candidata[&k] = v;
+                if serde_json::from_value::<AppSettings>(candidata.clone()).is_ok() {
+                    base = candidata;
+                }
+            }
+            serde_json::from_value(base)?
         }
-    }
-    let mut s: AppSettings = serde_json::from_value(base)?;
+    };
     if !(1..=10000).contains(&s.history_limit) {
         s.history_limit = 20;
     }
@@ -210,8 +221,10 @@ const ETIQUETAS: [(&str, &str, &str); 22] = [
 pub fn codigo(valor: &str) -> String {
     for p in APIProvider::ALL {
         let n = p.name();
-        if valor == format!("{n} sin clave") || valor == format!("{n} key missing") {
-            return format!("{n} · missingKey");
+        if let Some(resto) = valor.strip_prefix(n) {
+            if resto == " sin clave" || resto == " key missing" {
+                return format!("{n} · missingKey");
+            }
         }
     }
     let (antes, ultimo) = valor.rsplit_once(" · ").map_or(("", valor), |(a, b)| (a, b));

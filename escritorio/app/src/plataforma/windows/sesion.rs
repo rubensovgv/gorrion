@@ -148,7 +148,7 @@ impl Sesion for Equipo {
 
     fn memoria(&self) -> u64 {
         let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
-        if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() { m.ullTotalPhys } else { 8 << 30 }
+        if unsafe { GlobalMemoryStatusEx(&mut m) }.is_ok() { m.ullAvailPhys } else { 8 << 30 }
     }
 
     fn capacidades(&self) -> Capabilities {

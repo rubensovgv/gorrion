@@ -207,6 +207,7 @@ impl Isla {
         if std::mem::take(&mut self.visible) {
             let _ = unsafe { ShowWindowAsync(self.ventana, SW_HIDE) };
         }
+        self.tirar();
     }
 }
 

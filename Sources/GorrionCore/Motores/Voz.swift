@@ -1,27 +1,49 @@
 import Accelerate
 internal import CWhisper
 import Foundation
+import Synchronization
 
-enum Voice {
-  static let quiet: Void = {
-    setenv("GGML_METAL_NO_RESIDENCY", "1", 1)
-    whisper_log_set({ _, _, _ in }, nil)
-  }()
-  static func probabilities(_ samples: [Float]) -> [Float] {
+private final class VADPool: @unchecked Sendable {
+  private let lock = Mutex<OpaquePointer?>(nil)
+  func detect(_ samples: [Float]) -> [Float] {
     let path =
       Bundle.main.url(forResource: "silero", withExtension: "bin")
       ?? Catalog.home.appendingPathComponent("Library/Caches/gorrion-vendor/silero.bin")
     guard FileManager.default.fileExists(atPath: path.path) else { return [] }
+    return lock.withLock { cached in
+      if cached == nil {
+        var config = whisper_vad_default_context_params()
+        config.use_gpu = false
+        config.n_threads = 1
+        cached = whisper_vad_init_from_file_with_params(path.path, config)
+      }
+      guard let ctx = cached,
+        whisper_vad_detect_speech(ctx, samples, Int32(samples.count)),
+        let ptr = whisper_vad_probs(ctx)
+      else { return [] }
+      return Array(UnsafeBufferPointer(start: ptr, count: Int(whisper_vad_n_probs(ctx))))
+    }
+  }
+  func release() {
+    lock.withLock { cached in
+      if let ctx = cached {
+        whisper_vad_free(ctx)
+        cached = nil
+      }
+    }
+  }
+}
+
+enum Voice {
+  private static let vad = VADPool()
+  static let quiet: Void = {
+    setenv("GGML_METAL_NO_RESIDENCY", "1", 1)
+    whisper_log_set({ _, _, _ in }, nil)
+  }()
+  static func releaseVAD() { vad.release() }
+  static func probabilities(_ samples: [Float]) -> [Float] {
     _ = quiet
-    var config = whisper_vad_default_context_params()
-    config.use_gpu = false
-    config.n_threads = 1
-    guard let ctx = whisper_vad_init_from_file_with_params(path.path, config) else { return [] }
-    defer { whisper_vad_free(ctx) }
-    guard whisper_vad_detect_speech(ctx, samples, Int32(samples.count)),
-      let ptr = whisper_vad_probs(ctx)
-    else { return [] }
-    return Array(UnsafeBufferPointer(start: ptr, count: Int(whisper_vad_n_probs(ctx))))
+    return vad.detect(samples)
   }
   static func speech(_ x: [Float]) -> [Float] {
     analyze(x).samples
@@ -75,6 +97,7 @@ enum Voice {
     guard evidence(probs) else { return ([], 0, review) }
     let strong = probs.indices.filter { probs[$0] > 0.12 }
     var result = [Float]()
+    result.reserveCapacity(padded.count)
     let longParakeet = engine == .parakeetV3 && x.count > 30 * 16000
     let preroll = longParakeet ? 16000 : 3840
     let tail = longParakeet ? 16000 : 4480
@@ -90,10 +113,14 @@ enum Voice {
     }
     result += padded[start..<(x.count < 32000 ? padded.count : min(last + tail, padded.count))]
     let peak = vDSP.maximumMagnitude(result)
-    return (
-      peak > 0 && peak < 0.03 ? vDSP.multiply(0.35 / peak, result) : result,
-      Double(strong.count) * 0.032, review
-    )
+    if peak > 0 && peak < 0.03 {
+      var scale = 0.35 / peak
+      let count = vDSP_Length(result.count)
+      result.withUnsafeMutableBufferPointer { buf in
+        if let base = buf.baseAddress { vDSP_vsmul(base, 1, &scale, base, 1, count) }
+      }
+    }
+    return (result, Double(strong.count) * 0.032, review)
   }
   static func clean(_ raw: String, trailingSilence: Bool) -> String {
     guard raw.contains(where: { $0.isLetter || $0.isNumber }) else { return "" }
